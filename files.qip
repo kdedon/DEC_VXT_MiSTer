@@ -1,0 +1,72 @@
+# VXT 2000 (r-vax) for MiSTer - core source list
+set_global_assignment -name VERILOG_MACRO "MISTER=1"
+set_global_assignment -name VERILOG_MACRO "CLKPERBIT=16"
+set_global_assignment -name VERILOG_MACRO "CACHEIDX=10"
+# the translation buffer's RAM as an altsyncram instance (rtl/mmu.v)
+set_global_assignment -name VERILOG_MACRO "TB_ALTSYNCRAM=1"
+set_global_assignment -name SEARCH_PATH rtl
+set_global_assignment -name SEARCH_PATH rtl/lk201
+
+# MiSTer glue
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_uart.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_kbd.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vxt_pixclk.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_msg.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_selftest.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_sdram.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_cache.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_cpuport.v
+# VXT 2000 system logic
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_sysmap.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_qsc.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_ser.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_dmouse.v
+# LK401 keyboard: its 8051 and ROM, PS/2 key map
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mcs51/mcs51_tmr.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mcs51/mcs51_uart.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mcs51/mcs51.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lk201/lk201.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lk201/ps2_lk201.sv
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_kbd401.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_sgec.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_netring.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_bt459.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_vid_sync.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_video.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_mfb.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_trace.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_lpt.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_ddr_arb.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_spx_mem.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_spx_stub.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_spx_engine.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_spx_wlog.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_spx.v
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_io.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/vtnet/mstr_serial_ring.sv
+set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_vtnet.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_core.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_system.v
+set_global_assignment -name SYSTEMVERILOG_FILE dec_vax.sv
+set_global_assignment -name SDC_FILE dec_vax.sdc
+# writes output_files/dec_vax_timing.txt (worst paths, SDRAM read data paths)
+set_global_assignment -name TIMEQUEST_REPORT_SCRIPT tools/sta_report.tcl
+
+# r-vax CPU (Anders Magnusson), same order as the original sbi.prj
+set_global_assignment -name VERILOG_FILE rtl/div.v
+set_global_assignment -name VERILOG_FILE rtl/ucode.v
+set_global_assignment -name VERILOG_FILE rtl/intrpt.v
+set_global_assignment -name VERILOG_FILE rtl/intclk.v
+set_global_assignment -name VERILOG_FILE rtl/constx.v
+set_global_assignment -name VERILOG_FILE rtl/consrx.v
+set_global_assignment -name VERILOG_FILE rtl/cons86.v
+set_global_assignment -name VERILOG_FILE rtl/console.v
+set_global_assignment -name VERILOG_FILE rtl/argdecode.v
+set_global_assignment -name VERILOG_FILE rtl/alu.v
+set_global_assignment -name VERILOG_FILE rtl/vcache.v
+set_global_assignment -name VERILOG_FILE rtl/mmu.v
+set_global_assignment -name VERILOG_FILE rtl/decunit.v
+set_global_assignment -name VERILOG_FILE rtl/fpunit.v
+set_global_assignment -name VERILOG_FILE rtl/cmdecode.v
+set_global_assignment -name VERILOG_FILE rtl/cpu.v
+set_global_assignment -name VERILOG_FILE rtl/mister/nettype_reset.v
