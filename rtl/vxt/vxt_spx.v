@@ -1,0 +1,185 @@
+// vxt_spx.v - SPX colour board registers (all of 0x39000000-0x39FFFFFF
+// except the Bt459 at 0x39B10000).
+//
+// Here:
+//   0x39BC0000-0x39BFFFFF  option ROM, word i at +4i in <15:0> (read from
+//                          the ROM image through rom_*), board register in
+//                          <31:16>: <31> scanproc test output, <30> 1,
+//                          <29:20> 0, <19:17> monitor code
+//   0x39B00100-0x39B001FF  timing (TBC 0x100-0x11C stored, the rest read
+//                          0); 0x100 reads with bits 14 and 16 inverted on
+//                          every read (raster status, as simh has it)
+//   0x39302100 (read)      major ID in <31:28> while TBC 0x10 holds 0x400
+//                          (the probe value; other values with bit 10 set
+//                          are normal formats and STATUS reads through)
+// Everything else goes to the engine port (see vxt_spx_stub). Writes to
+// TBC 0x10 and 0x0C are also seen here: 0x10 for the ID, 0x0C bit
+// 4 (scanproc reset) drops <31> of the board register for 256 clocks.
+//
+// The timing registers hold H/V pairs (hi << 16 | lo):
+//   0x104 hsync end + 2, hsync start + 2 (4-pixel units, from the first
+//         active pixel)       0x10C h total - 1, h active - 1 (units)
+//   0x110 vsync end - 1, vsync start - 1 (lines)
+//   0x114 v total - 1, v active - 1
+// geom gives vxt_video's compare points (h active, hsync start, hsync end,
+// h total - 1, the same in lines), geom_ok when they are consistent.
+//
+// CPU side: stb is the latched strobe for this window; ack is one clock
+// per reference. The CPU's strobe is low for at least two clocks between
+// references (vxt_io latches it), longer than the cache's acknowledge
+// outlasts its strobe, so a new reference never sees the last one's ack;
+// the other masters' acknowledges on rom_ack must not hold it off.
+`default_nettype none
+
+module vxt_spx #(
+    parameter [3:0] MAJOR = 4'd0
+) (
+    input  wire        clk,
+    input  wire        reset,
+
+    input  wire        stb,
+    input  wire        we,
+    input  wire [23:2] adr,
+    input  wire [3:0]  sel,
+    input  wire [31:0] wdat,
+    output reg  [31:0] rdat,
+    output reg         ack,
+
+    input  wire [2:0]  mon,
+
+    // option ROM image (16-bit words)
+    output wire        rom_stb,
+    output wire [15:0] rom_adr,
+    input  wire [15:0] rom_rdat,
+    input  wire        rom_ack,
+
+    // engine register bus
+    output wire        eng_sel,
+    output wire        eng_wr,
+    output wire [23:2] eng_addr,
+    output wire [3:0]  eng_be,
+    output wire [31:0] eng_wdata,
+    input  wire [31:0] eng_rdata,
+    input  wire        eng_ack,
+
+    output reg         geom_ok,
+    output reg  [95:0] geom
+);
+    // ------------------------------------------------------------ decode
+    localparam [1:0] R_ENG = 2'd0, R_ROM = 2'd1, R_TIM = 2'd2, R_ID = 2'd3;
+
+    reg         fb_id;              // TBC 0x10 holds exactly 0x400 (the ID probe)
+    reg  [1:0]  rgn;
+    always @* begin
+        if (adr[23:18] == 6'b101111)
+            rgn = R_ROM;
+        else if (adr[23:8] == 16'hB001)
+            rgn = R_TIM;
+        else if (adr[23:2] == 22'h0C0840 && !we && fb_id)
+            rgn = R_ID;
+        else
+            rgn = R_ENG;
+    end
+
+    reg         done;               // answered, strobe still up
+    reg         reg_ack;
+    reg  [31:0] reg_rdat;
+    wire        live = stb && !done;
+
+    assign rom_stb   = live && rgn == R_ROM && !we;
+    assign rom_adr   = adr[17:2];
+    assign eng_sel   = live && rgn == R_ENG;
+    assign eng_wr    = we;
+    assign eng_addr  = adr;
+    assign eng_be    = sel;
+    assign eng_wdata = wdat;
+
+    reg         sp_out;
+    reg  [7:0]  sp_cnt;
+    wire [15:0] board = {sp_out, 1'b1, 10'd0, mon, 1'b0};
+
+    always @* begin
+        case (rgn)
+        R_ENG:   begin ack = live && eng_ack; rdat = eng_rdata; end
+        R_ROM:   begin ack = live && (we ? reg_ack : rom_ack);
+                       rdat = {board, rom_rdat}; end
+        default: begin ack = live && reg_ack; rdat = reg_rdat; end
+        endcase
+        if (we) rdat = 32'd0;
+    end
+
+    initial done = 1'b0;
+    always @(posedge clk)
+        if (reset)
+            done <= 1'b0;
+        else if (ack)
+            done <= 1'b1;
+        else if (!stb)
+            done <= 1'b0;
+
+    // --------------------------------------------------------- registers
+    reg  [31:0] t [0:7];            // 0x100-0x11C
+    reg         tog;
+    wire        loc = live && !reg_ack && (rgn == R_TIM || rgn == R_ID ||
+                      (rgn == R_ROM && we));
+    wire        eng_w = eng_sel && we && adr[23:8] == 16'hB000;
+    integer i;
+
+    always @(posedge clk) begin
+        reg_ack <= 1'b0;
+        if (reset) begin
+            for (i = 0; i < 8; i = i + 1) t[i] <= 32'd0;
+            tog    <= 1'b0;
+            fb_id  <= 1'b0;
+            sp_out <= 1'b1;
+            sp_cnt <= 8'd0;
+        end else begin
+            if (sp_cnt != 8'd0) begin
+                sp_cnt <= sp_cnt - 8'd1;
+                if (sp_cnt == 8'd1) sp_out <= 1'b1;
+            end
+            if (eng_w && !eng_ack) begin
+                if (adr[7:2] == 6'h04 && sel[1:0] == 2'b11) fb_id <= wdat[15:0] == 16'h0400;
+                if (adr[7:2] == 6'h03 && sel[0] && wdat[4]) begin
+                    sp_out <= 1'b0;
+                    sp_cnt <= 8'hFF;
+                end
+            end
+            if (loc) begin
+                reg_ack <= 1'b1;
+                if (rgn == R_ID)
+                    reg_rdat <= {MAJOR, 28'd0};
+                else if (adr[7:5] == 3'd0) begin
+                    reg_rdat <= t[adr[4:2]] ^ ((adr[4:2] == 3'd0) ? {15'd0, tog, 1'b0, tog, 14'd0} : 32'd0);
+                    if (adr[4:2] == 3'd0 && !we) tog <= ~tog;
+                    if (we) begin
+                        if (sel[0]) t[adr[4:2]][7:0]   <= wdat[7:0];
+                        if (sel[1]) t[adr[4:2]][15:8]  <= wdat[15:8];
+                        if (sel[2]) t[adr[4:2]][23:16] <= wdat[23:16];
+                        if (sel[3]) t[adr[4:2]][31:24] <= wdat[31:24];
+                    end
+                end else
+                    reg_rdat <= 32'd0;
+            end
+        end
+    end
+
+    // ---------------------------------------------------------- geometry
+    wire [11:0] hss = {t[1][9:0], 2'b00} - 12'd8;
+    wire [11:0] hse = {t[1][25:16], 2'b00} - 12'd8;
+    wire [11:0] hte = {t[3][25:16], 2'b00} + 12'd3;
+    wire [11:0] ha  = {t[3][9:0], 2'b00} + 12'd4;
+    wire [11:0] vss = t[4][11:0] + 12'd1;
+    wire [11:0] vse = t[4][27:16] + 12'd1;
+    wire [11:0] vte = t[5][27:16];
+    wire [11:0] va  = t[5][11:0] + 12'd1;
+
+    always @(posedge clk) begin
+        geom    <= {ha, hss, hse, hte, va, vss, vse, vte};
+        geom_ok <= (ha == 12'd1024 || ha == 12'd1280) &&
+                   hss > ha && hse > hss && hte >= hse &&
+                   va > 12'd0 && va <= 12'd1024 && vss >= va && vse > vss && vte >= vse;
+    end
+endmodule
+
+`default_nettype wire
