@@ -110,6 +110,12 @@ class T(unittest.TestCase):
         self.assertEqual(self.srv.handle(rpr(MCAST, "VXTLDR1")), [])
         self.assertTrue(any("NOT FOUND" in str(a) for a in self.logs))
 
+    def test_anon(self):
+        self.srv.anon = "VXTLDR021.SYS"
+        self.assertEqual(len(self.srv.handle(rpr(MCAST, ""))), 1)
+        with mock.patch.object(vb, "TERMS", {}):
+            self.assertEqual(self.srv.handle(rpr(MCAST, "")), [])
+
     def test_map(self):
         self.srv.maps = {"VXTLDR1": "VXTLDR021.SYS"}
         self.assertEqual(len(self.srv.handle(rpr(MCAST, "VXTLDR1"))), 1)

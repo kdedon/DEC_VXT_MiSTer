@@ -223,7 +223,8 @@ class MopServer:
         path = find_file(self.root, swid, self.maps) if swid else None
         if not swid:
             swid = mac(src).replace(":", "")
-            for k in ("MOP$" + swid, swid, self.anon):
+            anon = self.anon if client_ip(src) is not None else None
+            for k in ("MOP$" + swid, swid, anon):
                 path = path or (find_file(self.root, k, self.maps) if k else None)
         mc = bool(dst[0] & 1)
         self.log("MOP%s RPR from %s: %s, dev %d fmt %d pgtype %d proc %s bufsz %d -> %s"
@@ -694,7 +695,8 @@ def main():
     ap.add_argument("--if", dest="iface", default="tap0")
     ap.add_argument("--map", action="append", default=[], metavar="NAME=FILE",
                     help="serve FILE for requested NAME (e.g. VXTLDR1=VXTLDR021.SYS)")
-    ap.add_argument("--bootfile", default="VXTLDR", help="BOOTP file when none is asked for")
+    ap.add_argument("--bootfile", default="VXTLDR",
+                    help="file for a BOOTP or MOP request that names none (a blank NVR)")
     ap.add_argument("--no-ip", action="store_true", help="MOP only")
     lan_args(ap)
     a = ap.parse_args()
@@ -703,7 +705,7 @@ def main():
     check_dir(a.dir)
     stop_on_signals()
     link = Link(a.iface, None if a.no_ip else (a.dir, maps, a.bootfile))
-    mop = MopServer(a.dir, link.me, maps)
+    mop = MopServer(a.dir, link.me, maps, anon=a.bootfile)
     seen = set()
     log("serving", os.path.abspath(a.dir), "on", a.iface, mac(link.me),
         "" if a.no_ip else "(BOOTP/TFTP %s)" % SRV)
