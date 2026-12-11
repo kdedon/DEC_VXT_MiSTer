@@ -219,7 +219,8 @@ wire [28:0] rx_slot = BASE + 29'hA00 + {18'd0, rx_idx, 8'd0};
 wire [7:0]  tx_n = tx_len[10:3] + {7'd0, tx_len[2:0] != 3'd0};
 wire [7:0]  rx_n = rx_len[10:3] + {7'd0, rx_len[2:0] != 3'd0};
 wire        tx_space = (tx_wr - m_tx_rd) < SLOTS;
-wire        rx_pend = (m_rx_wr != rx_rd);
+// counters a ring apart are Main's from before our reset: wait for its resync
+wire        rx_pend = (m_rx_wr != rx_rd) & ((m_rx_wr - rx_rd) <= SLOTS);
 wire        hb_due = enable & (~live | hb_req | (cfg_word != cfg_wr));
 wire [11:0] dlen = ddr_dout[11:0];
 wire        dlen_ok = (ddr_dout[15:12] == 4'd0) & (dlen != 12'd0) & (dlen <= MAXLEN);

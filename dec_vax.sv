@@ -84,7 +84,7 @@ localparam [0:0] RELEASE  = 1'b1;
 localparam [0:0] SPX_GREY = 1'b0;
 
 localparam CONF_STR = {
-	"VXT2000;;",
+	"VXT2000;NET;",
 	"-;",
 	"F1,ROMBIN,Load ROM;",
 	"D0F2,ROMBIN,Load SPX ROM;",
