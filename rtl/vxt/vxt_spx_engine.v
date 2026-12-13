@@ -788,14 +788,14 @@ end
 // ======================================================================
 // Drawing engine
 // ======================================================================
-localparam [5:0] E_LATCH = 5'd1,  E_START = 5'd2,  E_ROW  = 5'd3,  E_ROW2 = 5'd4,
-                 E_RCMD  = 5'd5,  E_RDAT  = 5'd6,  E_TSTEP = 5'd7, E_WP0  = 5'd8,
-                 E_WP1   = 5'd9,  E_WR    = 5'd10, E_DONE = 5'd11, E_CPU  = 5'd12,
-                 E_CPUD  = 5'd13, E_SW    = 5'd14, E_SWP  = 5'd15, E_SWF  = 5'd16,
-                 E_SR    = 5'd17, E_SRR   = 5'd18, E_SRD  = 5'd19, E_SRP  = 5'd20,
-                 E_TSPAN = 5'd21, E_L0    = 5'd22, E_L1   = 5'd23, E_L2   = 5'd24,
-                 E_L3    = 5'd25, E_LPIX  = 5'd26, E_LRD  = 5'd27, E_LRDD = 5'd28,
-                 E_LEND  = 5'd29, E_LEND2 = 5'd30, E_CPUW = 5'd31, E_GRD  = 6'd32,
+localparam [5:0] E_LATCH = 6'd1,  E_START = 6'd2,  E_ROW  = 6'd3,  E_ROW2 = 6'd4,
+                 E_RCMD  = 6'd5,  E_RDAT  = 6'd6,  E_TSTEP = 6'd7, E_WP0  = 6'd8,
+                 E_WP1   = 6'd9,  E_WR    = 6'd10, E_DONE = 6'd11, E_CPU  = 6'd12,
+                 E_CPUD  = 6'd13, E_SW    = 6'd14, E_SWP  = 6'd15, E_SWF  = 6'd16,
+                 E_SR    = 6'd17, E_SRR   = 6'd18, E_SRD  = 6'd19, E_SRP  = 6'd20,
+                 E_TSPAN = 6'd21, E_L0    = 6'd22, E_L1   = 6'd23, E_L2   = 6'd24,
+                 E_L3    = 6'd25, E_LPIX  = 6'd26, E_LRD  = 6'd27, E_LRDD = 6'd28,
+                 E_LEND  = 6'd29, E_LEND2 = 6'd30, E_CPUW = 6'd31, E_GRD  = 6'd32,
                  E_GRDD  = 6'd33, E_ORD  = 6'd34, E_ORDD = 6'd35,
                  E_CLIP  = 6'd36, E_CLIP2 = 6'd37, E_CLIP3 = 6'd38,
                  E_PL0   = 6'd39, E_PLA  = 6'd40, E_PLB  = 6'd41, E_PLC = 6'd42,
@@ -1078,8 +1078,9 @@ wire x_tile = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h2012
 wire x_stip = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h2014);
 // tile or stipple through a 1-bit mask (X:C6BF0, stippled text)
 wire x_mstp = (r_mpc == 16'h639C) & (x_l2 == 16'h239E);
-// copies with a direction end on page E 0x310 = {YE, XE} instead
-wire x_ctrig = x_wide & (a_pg == 4'hE) & (x_off == 10'h0C4) & (x_copy | x_stip | x_ptil) & ~dbg_nx;
+// copies with a direction, and window background/border fills (X:C61C0), end
+// on page E 0x310 = {YE, XE} instead
+wire x_ctrig = x_wide & (a_pg == 4'hE) & (x_off == 10'h0C4) & (x_fill | x_copy | x_stip | x_ptil) & ~dbg_nx;
 wire x_trig = (x_wide & (x_off == 10'h0C9) & (x_fill | x_copy | x_tile | x_stip | x_ptil | x_mstp) & ~dbg_nx) | x_ctrig;
 // zero-width lines (X:C42DC PolyLine, X:C47D0 PolySegment, X:C3F6C PolyPoint,
 // dashed X:C3AE4 / X:C3D7C), points {y, x} drawable-relative.  0x300 / 0x330
@@ -1259,7 +1260,8 @@ wire [127:0] fun_in  = {q_src, src_prev};
 wire [127:0] fun_out = fun_in >> {w_t, 3'b000};
 // pattern bytes for the beat: byte k is pattern column (p_rot + k) mod 16
 wire [255:0] p_dbl   = {p_row, p_row};
-wire [127:0] p_sh    = p_dbl >> {p_rot, 3'b000};
+wire [255:0] p_shw   = p_dbl >> {p_rot, 3'b000};
+wire [127:0] p_sh    = p_shw[127:0];
 wire [63:0]  s64     = o_pat ? p_sh[63:0] : fun_out[63:0];
 wire [63:0]  fg64    = {2{o_fg}};
 wire [63:0]  bg64    = {2{o_bg}};
@@ -1341,7 +1343,7 @@ reg  [31:0] dr_left;
 
 // stream FIFO requests
 always @* begin
-    e_pop_req = (e_st == E_SW) & ~cpu_req & ~s_abort & (s_n == 3'd0) & ~e_stream_done &
+    e_pop_req = (e_st == E_SW) & ~cpu_req & ~s_abort & (s_n == 6'd0) & ~e_stream_done &
                 (d_st == D_IDLE) & ~(o_drain & (dr_left == 32'd0)) & ~(o_srwait & ~strstat);
     e_put_req = (e_st == E_SRP) & ~s_abort;
     e_put_d   = s_word;
@@ -1686,6 +1688,9 @@ always @(posedge clk) begin
                 e_st <= E_START;
             end else if (sw81_go) begin
                 o_op <= OP_SW; o_srwait <= 1'b0;
+                // MPC 0x0391 takes the stream as a control store overlay
+                // (X:BD359): drained, no pixels written
+                if (r_mpc == 16'h0391) o_k <= 32'd0;
                 if (ext_new) begin
                     o_xs <= 16'd0;  o_ys <= 16'd0;
                     o_xe16 <= x_ext[15:0];  o_ye16 <= x_ext[31:16];
@@ -1743,7 +1748,7 @@ always @(posedge clk) begin
             s_y   <= {1'b0, o_ys};
             s_row <= o_dp;
             s_pix <= o_dp;
-            s_n   <= 3'd0;
+            s_n   <= 6'd0;
             s_word <= 32'd0;
             wc_v  <= 1'b0; wc_be <= 8'd0; rc_v <= 1'b0; sr_fin <= 1'b0;
             c_off <= 25'd0;  cb_v <= 1'b0;
@@ -1914,7 +1919,7 @@ always @(posedge clk) begin
             e_st  <= E_RCMD;
         end
         E_PLA: begin
-            src_ptr <= 8'd1 + p_bi[8:3];
+            src_ptr <= 8'd1 + {2'd0, p_bi[8:3]};
             e_st    <= E_PLB;
         end
         E_PLB: e_st <= E_PLC;
@@ -2181,12 +2186,12 @@ always @(posedge clk) begin
                 end
             end else if (o_drain) begin
                 s_n <= 6'd0;
-                if (s_n == 3'd0 && dr_left == 32'd0) e_stream_done <= 1'b1;
-                else if (s_n == 3'd0 && f_pop[0]) begin
+                if (s_n == 6'd0 && dr_left == 32'd0) e_stream_done <= 1'b1;
+                else if (s_n == 6'd0 && f_pop[0]) begin
                     dr_left <= dr_left - 32'd1;
                     e_st    <= E_SWP;
                 end
-            end else if (s_n == 3'd0) begin
+            end else if (s_n == 6'd0) begin
                 if (f_pop[0]) e_st <= E_SWP;
             end else if (wc_v && wc_a != s_pix[24:3]) begin
                 e_ret <= E_SW; e_st <= E_SWF;
@@ -2197,7 +2202,7 @@ always @(posedge clk) begin
                 wc_d[{s_pix[2:0], 3'b000} +: 8] <= s_word[7:0];
                 wc_be <= o_drain ? 8'd0 : wc_be | (8'd1 << s_pix[2:0]);
                 s_word <= {8'd0, s_word[31:8]};
-                s_n   <= s_n - 3'd1;
+                s_n   <= s_n - 6'd1;
                 if (s_wrap) begin
                     s_x   <= {1'b0, o_xs};
                     s_y   <= s_y + 17'd1;
@@ -2234,7 +2239,7 @@ always @(posedge clk) begin
             e_st  <= E_ORD;
             case (ov_k)
                 3'd0: begin
-                    ov_ra <= ov_ra + {4'd0, ov_d[31:16] - 16'd2, 2'b00};
+                    ov_ra <= ov_ra + {6'd0, ov_d[31:16] - 16'd2, 2'b00};
                     ov_pa <= ov_d[31:16] >= 16'd5;
                     if (!ov_d[16] || ov_d[31:16] < 16'd3) begin
                         ov_we <= 1'b1;  ov_wa <= ov_base;  ov_wd <= 5'd0;
@@ -2354,7 +2359,7 @@ always @(posedge clk) begin
                 e_ret <= E_SR; e_st <= E_CPU;
             end else if (o_srwait && !strstat)
                 ;                                   // 0x201E: STRR may follow the MPC write
-            else if (s_n == 3'd4)
+            else if (s_n == 6'd4)
                 e_st <= E_SRP;
             else if (s_x > {1'b0, o_xe16}) begin
                 s_x   <= {1'b0, o_xs};
@@ -2362,14 +2367,14 @@ always @(posedge clk) begin
                 s_row <= s_row1;
                 s_pix <= s_row1;
             end else if (s_y > {1'b0, o_ye16}) begin
-                if (s_n != 3'd0) begin sr_fin <= 1'b1; e_st <= E_SRP; end
+                if (s_n != 6'd0) begin sr_fin <= 1'b1; e_st <= E_SRP; end
                 else begin e_stream_done <= 1'b1; e_st <= E_DONE; end
             end else if (!rc_v || rc_a != s_pix[24:3])
                 e_st <= E_SRR;
             else if (!pace) begin
                 pc_deb <= PX_COST;
                 s_word[{s_n[1:0], 3'b000} +: 8] <= sr_byte;
-                s_n   <= s_n + 3'd1;
+                s_n   <= s_n + 6'd1;
                 s_x   <= s_x1;
                 s_pix <= s_pix + 25'd1;
             end
@@ -2387,9 +2392,9 @@ always @(posedge clk) begin
         E_SRP: begin
             if (s_abort)
                 e_st <= E_IDLE;
-            else if (f_eput[o_f1]) begin
+            else if (f_eput[{1'b0, o_f1}]) begin
                 s_word <= 32'd0;
-                s_n    <= 3'd0;
+                s_n    <= 6'd0;
                 if (sr_fin) begin e_stream_done <= 1'b1; e_st <= E_DONE; end
                 else e_st <= E_SR;
             end
@@ -2547,7 +2552,7 @@ always @* begin
                 3'd3: rd_mux = {7'd0, unk_reg_last, 2'b00};
                 3'd4: rd_mux = {sw81_n, mpc_last};
                 3'd5: rd_mux = r81_last;
-                3'd6: rd_mux = {o_drain, 10'd0, e_st, 13'd0, d_st};
+                3'd6: rd_mux = {o_drain, 9'd0, e_st, 13'd0, d_st};
                 default: rd_mux = {f_cnt[0], 2'd0, f_get[0], 2'd0};
             endcase
         end

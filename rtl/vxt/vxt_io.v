@@ -59,6 +59,7 @@ module vxt_io #(
 	parameter          CT_HZ  = 100,
 	parameter          ROM_WS = 16,
 	parameter          QSC_WS = 18,
+	parameter          SPX_RD_WS = 44,     // extra clocks per CPU read of SPX registers
 	parameter   [24:0] SPXROM_BA = 25'h1C40000,
 	parameter    [3:0] SPX_MAJOR = 4'd0,
 	parameter          SPX_ENGINE = 1,     // 0: engine stub
@@ -264,7 +265,17 @@ module vxt_io #(
 			pw_sel <= sel_r;
 		end
 	end
-	wire        spx_stb = pw_v || (cpu_spx && !pw_ok && !pw_gap);
+	// CPU reads of the scanproc and TBC registers take about 1 us, as on
+	// the real bus: the ROM and the X server time engine waits in polls
+	// (the console scroll allows 0x1FFFE status reads for a screen copy).
+	wire        rd_slow = cpu_spx && !we_r &&
+	                      (adr_r[23:20] < 4'hB || adr_r[23:16] == 8'hB0);
+	reg   [5:0] rd_ws;
+	initial rd_ws = 6'd0;
+	always @(posedge clk)
+		rd_ws <= !rd_slow ? 6'd0 : (rd_ws == SPX_RD_WS[5:0]) ? rd_ws : rd_ws + 6'd1;
+	wire        rd_go   = !rd_slow || rd_ws == SPX_RD_WS[5:0];
+	wire        spx_stb = pw_v || (cpu_spx && !pw_ok && !pw_gap && rd_go);
 
 	assign rdat = wl_win ? wl_rdat : spx_hit ? spx_rdat : map_rdat;
 	assign ack  = wl_win ? wl_ack : spx_hit ? (pw_ok ? pw_ack : spx_ack && !pw_v) : map_ack;

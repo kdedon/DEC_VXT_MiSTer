@@ -2196,6 +2196,17 @@ module tb_spxvid;
 				if (mdl[(j - MY) * MW + i - MX] != cp(i, j)) nbad = nbad + 1;
 		$display("window move: %0d pixels differ from the original", nbad);
 		if (nbad != 0) fails = fails + 1;
+		// window background and border (X:C61C0): 0x608F boxes started by
+		// the corner pair 0x330 / 0xE310
+		xgc(32'h00272003, 32'h60102090, 32'h848B4620, 8'h74, 8'hFF);
+		bus(1, 4'hF, 32'h390021FC, 32'h608F); bus(1, 4'hF, 32'h3900E7A4, 32'h2090);
+		bus(1, 4'hF, 32'h3900D330, (650 << 16) | 690);
+		bus(1, 4'hF, 32'h3900E310, (750 << 16) | 900);
+		bus(1, 4'hF, 32'h3900D330, (700 << 16) | 760);
+		bus(1, 4'hF, 32'h3900E310, (706 << 16) | 766);
+		for (j = 650; j < 750; j = j + 1) mspan(690, 900, j, 8'h74, 8'hFF, 4'd3);
+		for (j = 700; j < 706; j = j + 1) mspan(760, 766, j, 8'h74, 8'hFF, 4'd3);
+		mcheck("window background, corner start");
 		// stippled and tiled PolyText (X:C3688 / X:C6BF0)
 		mload;
 		xstext(16'h2012, 8'h5A, 8'h00, 700, 650, 13, 10, MX, MY, MX + MW, MY + MH, 0);

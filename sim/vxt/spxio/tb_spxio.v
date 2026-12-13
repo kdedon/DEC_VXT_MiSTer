@@ -170,7 +170,7 @@ module tb_spxio;
 
 		// write log: re-arm, three writes, the span trigger, read back
 		bus(1, TBC + 32'h8000, 0);
-		bus(1, 32'h39002260, 32'h11111111); bus(1, TBC + 32'h14, 32'h22);
+		bus(1, 32'h39002260, 32'h11111111); bus(1, 32'h39002264, 32'h22);
 		bus(1, 32'h3900D324, 32'h00010040); bus(1, 32'h3900D330, 32'h00200010);
 		bus(0, TBC + 32'h8000, 0);
 		if (q != 32'h40030004) begin $display("FAIL wlog status %x", q); fails = fails + 1; end
@@ -180,12 +180,12 @@ module tb_spxio;
 		bus(0, TBC + 32'h4018, 0); p = q; bus(0, TBC + 32'h401C, 0);
 		if (p != 32'h3900D330 || q != 32'h00200010) begin
 			$display("FAIL wlog entry 3 %x %x", p, q); fails = fails + 1; end
-		for (i = 0; i < 1536; i = i + 1) bus(1, TBC + 32'h14, i);
-		bus(1, TBC + 32'h14, 32'hDEAD);
+		for (i = 0; i < 1536; i = i + 1) bus(1, 32'h39002264, i);
+		bus(1, 32'h39002264, 32'hDEAD);
 		bus(0, TBC + 32'h8000, 0);
-		if (q != 32'hC0030604) begin $display("FAIL wlog frozen status %x", q); fails = fails + 1; end
-		bus(0, TBC + 32'h4004 + 8*1539, 0);
-		if (q != 1535) begin $display("FAIL wlog last entry %x", q); fails = fails + 1; end
+		if (q != 32'hC0030404) begin $display("FAIL wlog frozen status %x", q); fails = fails + 1; end
+		bus(0, TBC + 32'h4004 + 8*1027, 0);
+		if (q != 1023) begin $display("FAIL wlog last entry %x", q); fails = fails + 1; end
 		$display("%s (%0d failures)", fails ? "FAIL" : "PASS", fails);
 		$finish;
 	end

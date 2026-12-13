@@ -375,6 +375,42 @@ int main(int argc, char **argv) {
         simh_mode = true;
     }
 
+    // ---------------- ROM console scroll (SPX R:A9C): copy up one row, then
+    // bisb2 #2 on TBC+0x18, then poll bit 1 up to 0x1FFFE times
+    {
+        simh_mode = false;
+        const uint32_t B = 0x300000, H = 22, ROWS = 46;
+        for (uint32_t i = 0; i < 1280 * H * ROWS; i++) fbset(B + i, rnd(), 1);
+        std::vector<uint8_t> want(mem + B + H * 1280, mem + B + H * 1280 + 1280 * H * (ROWS - 1));
+        W(TBC + 0x18, 0xFFFFFFFF);
+        S(CMD, 0x848A4648); S(XS, 0); S(YS, 0); S(XE, 1272u << 16); S(YE, (H * (ROWS - 1)) << 16);
+        S(STRIDE, 1280u << 16 | 1280); S(DLOOP, 0x20112003);
+        S(DST, 0x3F000000 + B); S(DST1, 0xFF000000); S(SMASK, 0x01010101);
+        S(SRC, 0x3F000000 + B + H * 1280); S(SRC1, 0xFF000000);
+        t->speed = getenv("SPEED") ? atoi(getenv("SPEED")) : 0;
+        uint64_t c0 = cyc;
+        S(MPC, 0x201A);
+        uint64_t c1 = cyc;
+        uint32_t v = R(TBC + 0x18);
+        uint64_t c2 = cyc;
+        bus(true, TBC + 0x18, (v & 0xFF) | 2, 1);
+        int n = 0; bool done = false;
+        // each poll costs about 50 clocks on the CPU bus (vxt_io SPX_RD_WS)
+        while (n < 0x1FFFE) { if (R(TBC + 0x18) & 2) { done = true; break; } n++; for (int i = 0; i < 47; i++) tick(); }
+        int bad = 0;
+        for (uint32_t y = 0; y < H * (ROWS - 1); y++) for (uint32_t x = 0; x < 1272; x++)
+            bad += (mem[B + y * 1280 + x] & 1) != (want[y * 1280 + x] & 1);
+        printf("rom scroll: MPC write %llu clk, status read %llu clk (bit1 %d), done %s after %d polls (%llu clk), %d pixels bad\n",
+               (unsigned long long)(c1 - c0), (unsigned long long)(c2 - c1), v >> 1 & 1,
+               done ? "seen" : "NOT seen", n, (unsigned long long)(cyc - c2), bad);
+        if (!done || bad) fails++;
+        while (!(R(TBC + 0x18) & 2) && cyc - c0 < 20000000) ;
+        printf("rom scroll: copy done after %llu clk\n", (unsigned long long)(cyc - c0));
+        t->speed = 0;
+        simh_mode = true;
+        W(TBC + 0x18, 0xFFFFFFFF);
+    }
+
     // ---------------- register readback ----------------
     {
         std::vector<uint32_t> regs = {
@@ -846,7 +882,9 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 128; i++)
             bus(true, 0x39B20000 + p1 + 4 * i, i == 0 ? 0x008123C0 : (i & 1) ? 0x03C00000 + ((i >> 1) << 16) : 0x80808080);
         bus(true, TBC + 0x44, p1 + 0x200);
-        for (int i = 0; i < 200 && R(TBC + 0x4C) != 0x4000; i++) {}
+        int ov_polls = 0;
+        for (; ov_polls < 200 && R(TBC + 0x4C) != 0x4000; ov_polls++) for (int j = 0; j < 47; j++) tick();
+        printf("overlay stream: count back after %d polls\n", ov_polls);
         if (R(TBC + 0x4C) != 0x4000) { printf("FAIL overlay stream: count %x\n", R(TBC + 0x4C)); fails++; }
         uint32_t p2 = R(TBC + 0x44);
         bus(true, 0x39B20000 + p2, 0x00005191); bus(true, 0x39B20000 + p2 + 4, 0x0120000C);
