@@ -92,21 +92,23 @@ python3 -c "a=open('23-249E8.e35','rb').read();b=open('23-250E8.e36','rb').read(
 ```
 
 Put `boot0.rom` in `games/VXT2000/`; it loads with the core. It can also
-be loaded with OSD **Load ROM**. Without a ROM the CPU stays in reset and
-the screen stays blank.
+be loaded with OSD **Load ROM**.
+
+The CPU starts once all three ROMs (boot, SPX and keyboard) are loaded, as
+a real VXT has them all at power-up. Until then the screen stays blank.
 
 ### SPX ROM
 
 SPX graphics needs the board's 128 KB option ROM. Put it in
 `games/VXT2000/` as `boot1.rom` to load it with the core, or load it with
-OSD **Load SPX ROM**. Mono graphics does not need it.
+OSD **Load SPX ROM**. The core waits for it in mono too.
 
 ### Keyboard ROM
 
 The LK401 keyboard runs its own 4 KB 8051 ROM (DEC part `23-LK401`,
 4096 bytes), dumped from an LK401. Put it in `games/VXT2000/` as
 `boot2.rom` to load it with the core, or load it with OSD **Load Keyboard
-ROM**. Without it there is no keyboard: its 8051 stays in reset.
+ROM**.
 
 ### SPX settings
 
@@ -117,20 +119,21 @@ engine clock: `20 MHz (VXT)` as on a real VXT, `25 MHz (LCSPX)`, or
 
 ### NVR image
 
-The core needs an existing 8 KB file (an empty file is ignored):
+The NVR holds the terminal's settings in an 8 KB image.
 
-```
-python3 -c "open('vxt.nvr','wb').write(bytes(8192))"
-```
+- Loading the ROM with OSD **Load ROM** or an MGL mounts
+  `saves/VXT2000/<ROM name>.sav`. If it does not exist, the core creates it
+  with the ROM's defaults.
+- `releases/vxt2000.nvr` holds the same defaults. Mount it, or a copy,
+  with OSD **NVR Image**; the core mounts it again at the next start.
+- `scripts/vxtnvr.py` builds images with other settings, such as a MOP
+  load name, and decodes existing ones.
 
-or `dd if=/dev/zero of=vxt.nvr bs=8192 count=1`. Put it in
-`games/VXT2000/` and mount it with OSD **NVR Image**. A blank image is
-what a real VXT sees with a dead NVR battery: the first boot prints
-`?20 NVR ERR`, the ROM writes its defaults and stops at the `>>>` prompt.
-Type `B` and Return to boot; the NVR is valid from then on. Settings are
-written back with OSD **Save NVR**, when the OSD opens after a change, or,
-with **NVR Autosave** on, 2 s after the last change. If settings are lost
-after a core reload, mount the image again.
+Settings are written back with OSD **Save NVR**, when the OSD opens after a
+change, or, with **NVR Autosave** on, 2 s after the last change. Mounting
+an image after the CPU has started restarts the terminal, as replacing the
+NVR chip would. An MGL that lists an image puts it after the boot ROM,
+whose load mounts the save, and before the SPX and keyboard ROMs.
 
 ### Boot files
 

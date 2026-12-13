@@ -36,6 +36,9 @@ static Frame tx_cur;
 static std::deque<Frame> rx_queue;
 static size_t rx_pos;
 static int rx_gap;
+static bool honor_room;		// start a frame only with rx_room, as vxt_netring does
+static bool guard;		// DMA writes only to the rings and RX buffers
+static bool dma_wr_ok(uint32_t a);
 
 static void tick() {
 	// inputs for this cycle (set before the edge)
@@ -49,6 +52,7 @@ static void tick() {
 		uint32_t a = (uint32_t)t->dma_addr << 2;
 		CHECK(a + 4 <= MEMSZ, "DMA out of range %08x", a);
 		if (t->dma_wr) {
+			CHECK(!guard || dma_wr_ok(a), "DMA write to %08x", a);
 			for (int i = 0; i < 4; i++)
 				if (t->dma_be & (1 << i)) mem[a+i] = t->dma_wdata >> (8*i);
 		} else
@@ -59,7 +63,8 @@ static void tick() {
 	t->rx_last = 0;
 	if (!rx_queue.empty()) {
 		if (rx_gap > 0) rx_gap--;
-		else if (rnd() % 3 != 0) {
+		else if (honor_room && rx_pos == 0 && !t->rx_room) {}
+		else if (honor_room || rnd() % 3 != 0) {
 			Frame &f = rx_queue.front();
 			t->rx_valid = 1;
 			t->rx_data = f[rx_pos];
@@ -80,7 +85,7 @@ static void tick() {
 	}
 	if (rxv) {
 		if (++rx_pos == rx_queue.front().size()) {
-			rx_queue.pop_front(); rx_pos = 0; rx_gap = 3 + rnd() % 20;
+			rx_queue.pop_front(); rx_pos = 0; rx_gap = honor_room ? 16 : 3 + rnd() % 20;
 		}
 	}
 	t->sel = 0; t->wr = 0;
@@ -282,6 +287,12 @@ static Frame mkframe(const uint8_t *dst, int len, int seed) {
 	f[12] = 0x08; f[13] = 0x00;
 	for (int i = 14; i < len; i++) f[i] = (uint8_t)(seed * 31 + i * 7);
 	return f;
+}
+
+static bool dma_wr_ok(uint32_t a) {
+	return (a >= RXRING && a < RXRING + 16 * (RXDESCS + 1)) ||
+	       (a >= TXRING && a < TXRING + 16 * (TXDESCS + 1)) ||
+	       (a >= RXBUF && a < RXBUF + 0x800 * RXDESCS);
 }
 
 static bool same(const Frame &a, const Frame &b) { return a.size() == b.size() && !memcmp(&a[0], &b[0], a.size()); }
@@ -489,6 +500,58 @@ int main(int argc, char **argv) {
 	}
 
 	CHECK((rcsr(CSR10) & 0xffff) == 0, "missed frames");
+
+	// boot-load stress: a request, then a 1022-byte reply, LAN broadcasts
+	// and multicasts in between, the driver answering late
+	{
+		int iters = getenv("STRESS") ? atoi(getenv("STRESS")) : 2000;
+		int slow = getenv("SLOW") ? atoi(getenv("SLOW")) : 64;	// 1/N chance per clock to service
+		int burst = getenv("BURST") ? atoi(getenv("BURST")) : 3;
+		if (getenv("SEED")) rng = atoi(getenv("SEED"));
+		promisc = false;
+		honor_room = true;
+		zeinit();
+		run(3000);
+		rx_got.clear(); rx_got_rdes0.clear(); tx_seen.clear();
+		guard = true;
+		const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+		std::deque<Frame> want;
+		int lost = -1;
+		for (int i = 0; i < iters && lost < 0; i++) {
+			Frame req = mkframe(bcast, 60, 1000 + i);
+			memcpy(mem + TXBUF, &req[0], 60);
+			zestart({{TXBUF, 60}});
+			size_t n0 = rx_got.size();
+			int junk = rnd() % 4 == 0 ? 1 + rnd() % burst : 0;
+			int before = junk ? rnd() % (junk + 1) : 0;
+			auto lan = [&](int k) {
+				Frame j = mkframe(k & 1 ? bcast : mcast, 60 + rnd() % 400, 50000 + i * 4 + k);
+				j[6] = 0x02;		// not our address
+				rx_queue.push_back(j); want.push_back(fcs(j));
+			};
+			for (int k = 0; k < before; k++) lan(k);
+			Frame rep = mkframe(enaddr, 1022, i);
+			rep[12] = 0x60; rep[13] = 0x01;
+			rx_queue.push_back(rep); want.push_back(fcs(rep));
+			for (int k = before; k < junk; k++) lan(k);
+			size_t need = n0 + junk + 1;
+			int c = 0;
+			while (rx_got.size() < need && c < 400000) {
+				tick(); c++;
+				if (t->irq && rnd() % slow == 0) intr();
+			}
+			if (rx_got.size() < need) lost = i;
+		}
+		CHECK(lost < 0, "stress: frame lost at iteration %d (got %zu)", lost, rx_got.size());
+		size_t bad = 0;
+		for (size_t k = 0; k < want.size() && k < rx_got.size(); k++)
+			if (!same(rx_got[k], want[k])) { if (!bad++) printf("stress: first mismatch at frame %zu, len %zu want %zu, rdes0 %04x\n", k, rx_got[k].size(), want[k].size(), rx_got_rdes0[k]); }
+		CHECK(bad == 0, "stress: %zu frames differ", bad);
+		CHECK(rx_got.size() == want.size(), "stress: got %zu frames, want %zu", rx_got.size(), want.size());
+		CHECK((rcsr(CSR10) & 0xffff) == 0, "stress: missed frames");
+		guard = false;
+		printf("stress: %d iterations, %zu frames received\n", iters, rx_got.size());
+	}
 	printf("cycles %llu, irqs %d (TI %d, RI %d)\n", (unsigned long long)cyc, n_irq, n_ti, n_ri);
 	printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
 	delete t;

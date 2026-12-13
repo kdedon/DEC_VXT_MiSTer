@@ -25,6 +25,13 @@ module tb_vxt (
 	input         halt_osd,
 	input         trace_en,
 	input  [15:0] sdram_sz,
+
+	// the NVR image slot (tb_vxt.cpp plays Main's side)
+	input         nv_mounted,
+	input         nv_ack,
+	input   [8:0] nv_buff_addr,
+	input         nv_buff_wr,
+	output        nv_rd,
 	input         uart_rxd,
 	output        uart_txd,
 	output  [7:0] leds,
@@ -89,9 +96,9 @@ module tb_vxt (
 		.ddr_busy(s_busy), .ddr_burstcnt(s_bc), .ddr_addr(s_addr), .ddr_dout(s_dout),
 		.ddr_dout_ready(s_rdy), .ddr_rd(s_rd), .ddr_din(s_din), .ddr_be(s_be),
 		.ddr_we(s_we),
-		.nv_lba(), .nv_rd(), .nv_wr(), .nv_ack(1'b0), .nv_buff_addr(9'd0),
-		.nv_buff_dout(8'd0), .nv_buff_wr(1'b0), .nv_buff_din(),
-		.nv_mounted(1'b0), .nv_size(64'd0),
+		.nv_lba(), .nv_rd(nv_rd), .nv_wr(), .nv_ack(nv_ack), .nv_buff_addr(nv_buff_addr),
+		.nv_buff_dout(8'd0), .nv_buff_wr(nv_buff_wr), .nv_buff_din(),
+		.nv_mounted(nv_mounted), .nv_size(64'd8192),
 		.clk_pix(clk), .pix_sel(),
 		.ce_pix(), .hs(), .vs(), .hblank(), .vblank(), .r(), .g(), .b(),
 		.audio(), .leds(leds), .led_user()

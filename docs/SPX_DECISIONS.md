@@ -3,6 +3,46 @@
 Choices made in the SPX engine and its bus interface, why, and the evidence.
 Newest first.
 
+## CPU waits for all three ROMs
+
+- **What:** the CPU leaves reset only after the boot, SPX and keyboard
+  ROMs have all been loaded (the SPX ROM not in the mono-only build).
+  Loading the boot ROM from the OSD or an MGL mounts a save image as the
+  NVR, created from the ROM defaults if missing.
+- **Why:** an MGL sends its files a second apart. The SPX ROM download
+  restarted a ROM that had already started, and its first MOP load then
+  died with a double error; the retry worked, or with a blank NVR it
+  stopped at `?20 >>>`. With the SPX ROM sent first the load worked on the
+  first try.
+
+## CPU reads of SPX registers take 1 us
+
+- **What:** CPU reads of the scanproc and TBC registers wait 44 extra
+  clocks, about 1 us each (`SPX_RD_WS` in vxt_io). Writes stay posted.
+- **Why:** the ROM console scroll (SPX R:A9C) copies the screen up a row,
+  then polls TBC+0x18 at most 0x1FFFE times. At the 20 MHz pace the copy
+  takes about 100 ms, so a real poll must take at least 0.7 us. Ours took
+  0.12 us, the ROM gave up, and the console wrapped to the top instead of
+  scrolling. Software that waits by counting polls now waits as long as on
+  the real terminal.
+
+## Overlay loads draw nothing
+
+- **What:** a 0x39200004 stream started under MPC 0x0391 is drained with
+  a zero plane mask, so no pixels change.
+- **Why:** the X server (X:BD359) sends a control store overlay this way:
+  a packet header 0x008123C0, then 64 microword pairs. The engine wrote
+  those 516 bytes as pixels at the last DSTPIX, a row of junk on screen.
+
+## Solid fills also start from the corner pair
+
+- **What:** a 0x608F fill starts on a page E 0x310 write = {y2, x2} as
+  well as on 0x324; the box is 0x330 to 0x310, end exclusive.
+- **Why:** window background and border paint (X:C61C0, and VXT EX's
+  0x87B80) start each box this way. The engine took 0x310 only for copies
+  and patterns, so these fills were dropped: VXT EX showed no window
+  borders, unpainted window backgrounds, and text redrawn over stale text.
+
 ## Y above row 0: signed, clipped
 
 - **What:** y in DSTPIX + y * STRIDE (X ops, uploads, glyphs, trapezoids)

@@ -5,7 +5,7 @@
 //       [+pc_ms=N] [+scan=file] [+kbdtap] [+trace=N [+trace_ms=T]] [+qscr=T]
 //       [+trace_en] [+trace_test] [+type=STR] [+net=DIR[,NAME=FILE...]] [+dump=file]
 //       [+spx=1|2 +spxrom=<VXT_SPX.bin>] [+spxspeed=0..2] [+spxlog] [+pcwatch=A]
-//       [+kbdrom=<23-LK401.BIN>]
+//       [+kbdrom=<23-LK401.BIN>] [+junk_ms=N] [+sglog] [+netsave] [+lose=N]
 //
 // +type: typed on channel A (with a CR) at the first ">>>" (prompt
 // detection then rearms). +net: enables the network ring and plays Main's
@@ -21,7 +21,7 @@
 // of the video output (the active area) to +scan (default vxt_scan.ppm).
 // +spx selects the SPX board (1 colour, 2 greyscale); its option ROM is
 // downloaded as boot1.rom (index 0x40). +kbdrom: the LK401 ROM, as
-// boot2.rom (index 0x80); without it the keyboard stays in reset.
+// boot2.rom (index 0x80). Missing ROMs are sent empty so the CPU starts.
 
 #include <cstdio>
 #include <cstdlib>
@@ -50,9 +50,43 @@ static uint8_t tx_ch;
 static const uint32_t BIT_CLKS = 50000000 / 9600;
 
 static bool net_on;
+static uint64_t lose_at;	// +lose=N: drop the server's Nth reply
 static void ddr_step(Vtb_vxt *t);
+
+// +sglog: SGEC CSR writes, SGEC DMA (consecutive addresses as one range),
+// CPU writes to the first 64 bytes of the mono frame buffer
+static bool sglog;
+static uint32_t dr_lo, dr_hi; static int dr_wr = -1; static uint64_t dr_cyc;
+static void dma_flush() {
+	if (dr_wr >= 0)
+		printf("[%llu] sg %s %08x-%08x\n", (unsigned long long)dr_cyc, dr_wr ? "W" : "R", dr_lo, dr_hi + 3);
+	dr_wr = -1;
+}
+static void sg_watch() {
+	auto *R = tb->rootp;
+#define IO(x) R->tb_vxt__DOT__sys__DOT__core__DOT__io__DOT__##x
+	if (IO(sgec__DOT__sel) && IO(sgec__DOT__wr)) {
+		static uint64_t last; uint64_t c = cycles;
+		if (c != last + 1) {
+			dma_flush();
+			printf("[%llu] CSR%d <= %08x\n", (unsigned long long)c, IO(sgec__DOT__addr), IO(sgec__DOT__wdata));
+		}
+		last = c;
+	}
+	if (IO(sg_ack) && IO(sg_req)) {
+		uint32_t a = IO(sg_addr) << 2; int w = IO(sg_wr);
+		if (dr_wr == w && a == dr_hi + 4) dr_hi = a;
+		else { dma_flush(); dr_wr = w; dr_lo = dr_hi = a; dr_cyc = cycles; }
+	}
+	if (IO(sm_xstb) && IO(sm_xwe) && IO(cpu_ack) && (IO(sm_xadr) << 2) < 64)
+		printf("[%llu] FB+%02x <= %08x pc %08x\n", (unsigned long long)cycles, IO(sm_xadr) << 2,
+		       IO(sm_xwdat), R->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__curpc);
+#undef IO
+}
+
 static void tick() {
 	if (net_on) ddr_step(tb);
+	if (sglog) sg_watch();
 	if (tx_bit < 0 && !txq.empty()) {
 		tx_ch = txq.front(); txq.pop_front();
 		tx_bit = 0; tx_clk = 0;
@@ -216,6 +250,38 @@ static void mop_start(const char *arg) {
 
 static uint64_t dget(uint32_t a) { auto i = ddr.find(a); return i == ddr.end() ? 0 : i->second; }
 
+// a frame to the RX ring; false if full
+static bool rx_put(const std::vector<uint8_t> &r) {
+	uint32_t rx_rd = (uint32_t)dget(NBASE + 4);
+	if (m_rx_wr - rx_rd >= 8) { printf("[net] RX ring full, frame dropped\n"); return false; }
+	uint32_t slot = NBASE + 0xA00 + 0x100 * (m_rx_wr & 7);
+	ddr[slot] = r.size();
+	for (size_t j = 0; j < r.size(); j += 8) {
+		uint64_t w = 0;
+		for (int b = 0; b < 8 && j + b < r.size(); b++) w |= (uint64_t)r[j + b] << (8 * b);
+		ddr[slot + 1 + j / 8] = w;
+	}
+	ddr[NBASE + 3] = ++m_rx_wr;
+	net_frames_rx++;
+	return true;
+}
+
+// +junk_ms: LAN broadcasts N ms apart on average while the ring is declared
+static uint64_t junk_cyc, junk_next;
+static uint64_t net_frames_junk;
+static void junk_poll() {
+	if (!junk_cyc || cycles < junk_next) return;
+	static uint32_t lfsr = 0xACE1u;
+	lfsr = lfsr * 1103515245u + 12345u;
+	junk_next = cycles + junk_cyc / 2 + (lfsr >> 8) % junk_cyc;	// mean junk_cyc
+	std::vector<uint8_t> f(60, 0);
+	for (int i = 0; i < 6; i++) f[i] = 0xFF;
+	const uint8_t src[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+	memcpy(&f[6], src, 6);
+	f[12] = 0x88; f[13] = 0xB5;
+	if (rx_put(f)) net_frames_junk++;
+}
+
 // one frame from the VXT: to the server, its replies to the RX ring
 static void net_frame(const std::vector<uint8_t> &f) {
 	net_frames_tx++;
@@ -230,17 +296,9 @@ static void net_frame(const std::vector<uint8_t> &f) {
 		int lo = fgetc(mop_out), hi = fgetc(mop_out);
 		std::vector<uint8_t> r(lo | hi << 8);
 		if (fread(r.data(), 1, r.size(), mop_out) != r.size()) exit(1);
-		uint32_t rx_rd = (uint32_t)dget(NBASE + 4);
-		if (m_rx_wr - rx_rd >= 8) { printf("[net] RX ring full, frame dropped\n"); continue; }
-		uint32_t slot = NBASE + 0xA00 + 0x100 * (m_rx_wr & 7);
-		ddr[slot] = r.size();
-		for (size_t j = 0; j < r.size(); j += 8) {
-			uint64_t w = 0;
-			for (int b = 0; b < 8 && j + b < r.size(); b++) w |= (uint64_t)r[j + b] << (8 * b);
-			ddr[slot + 1 + j / 8] = w;
-		}
-		ddr[NBASE + 3] = ++m_rx_wr;
-		net_frames_rx++;
+		static uint64_t replies;
+		if (lose_at && ++replies == lose_at) { printf("[net] reply %llu lost\n", (unsigned long long)replies); continue; }
+		if (!rx_put(r)) continue;
 		bool dl = r.size() > 16 && r[12] == 0x60 && r[13] == 0x01;
 		uint8_t code = dl ? r[16] : r.size() > 22 ? r[22] : 0xFF;
 		if (code == 0 || code == 20) {
@@ -274,6 +332,7 @@ static void main_poll() {
 // before a clock edge: accept the beat the ring presents, return read data
 static void ddr_step(Vtb_vxt *t) {
 	main_poll();
+	if (dget(NBASE + 7) == 0x3154454E5254534Dull) junk_poll();
 	t->ddr_dout_ready = 0;
 	if (!rd_q.empty()) {
 		t->ddr_dout = rd_q.front(); rd_q.pop_front();
@@ -345,26 +404,34 @@ int main(int argc, char **argv) {
 	tb->trace_en = plus("trace_en") || plus("trace_test");
 	tb->net_iface = 0; tb->ddr_busy = 0; tb->ddr_dout_ready = 0;
 	const char *net = plus("net");
+	sglog = plus("sglog");
+	lose_at = plus("lose") ? strtoull(plus("lose"), 0, 0) : 0;
 	if (net) {
 		mop_start(net);
+		junk_cyc = plus("junk_ms") ? 50000 * strtoull(plus("junk_ms"), 0, 0) : 0;
 		tb->net_iface = 4;
 		net_on = true;
 		// left in DDR3 by an earlier run
 		ddr[NBASE + 5] = 0x8000000000000000ull | 0xCCBBAA2B0008ull;
 	}
 	const char *type_s = plus("type");
+	// +nvmount_tx=N: mount a blank NVR image after N frames sent, as Main
+	// does when its OSD gets to the image after the ROM has started a boot
+	uint64_t nvm_tx = plus("nvmount_tx") ? strtoull(plus("nvmount_tx"), 0, 0) : 0;
 	// +pchist=N: the last N PCs (each change of curpc) with SP, at the end
 	struct H { uint32_t pc, sp; uint64_t cyc; };
 	size_t hist_n = plus("pchist") ? atoi(plus("pchist")) : 0, hist_i = 0;
 	std::vector<H> hist(hist_n ? hist_n : 1, H{0, 0, 0});
 #ifdef SAVABLE
 	// +save=file [+save_pc=hex]: the whole state when curpc first equals
-	// save_pc, or just after a MOP transfer message went out, then stop;
+	// save_pc, after the first network frame (+netsave), or just after a
+	// MOP transfer message went out, then stop;
 	// +restore=file: start from such a state
 	const char *save = plus("save");
 	uint32_t save_pc = plus("save_pc") ? strtoul(plus("save_pc"), 0, 16) : 0;
 	const char *restore = plus("restore");
 	const char *save_prompt = plus("save_prompt");
+	bool save_net = plus("netsave");	// save after the VXT's first network frame
 	if (restore) {
 		VerilatedRestore rs;
 		rs.open(restore);
@@ -389,6 +456,17 @@ int main(int argc, char **argv) {
 	}
 #endif
 	for (int i = 0; i < 20; i++) tick();
+	// +nvblank: an all-zero NVR, as a freshly made image mounted before the ROM
+	if (plus("nvblank"))
+		for (int i = 0; i < 8192; i++) R->tb_vxt__DOT__sys__DOT__core__DOT__io__DOT__map__DOT__nvr[i] = 0;
+	// +nvr=FILE: an NVR image in place before the ROM starts
+	if (plus("nvr")) {
+		FILE *f = fopen(plus("nvr"), "rb");
+		if (!f) { printf("FAIL: cannot open %s\n", plus("nvr")); return 1; }
+		for (int i = 0, c; i < 8192 && (c = fgetc(f)) != EOF; i++)
+			R->tb_vxt__DOT__sys__DOT__core__DOT__io__DOT__map__DOT__nvr[i] = c;
+		fclose(f);
+	}
 	tb->rst_mem = 0;
 	// Main holds the core in reset (status[0]) until its downloads end
 	while (!R->tb_vxt__DOT__sys__DOT__mem_ready) tick();
@@ -432,6 +510,13 @@ int main(int argc, char **argv) {
 		int c;
 		while ((c = fgetc(f)) != EOF) sp.push_back((uint8_t)c);
 		fclose(f);
+		// +spx_late_ms=N: the option ROM N ms after the ROM, as an MGL sends it
+		// while the CPU runs
+		if (plus("spx_late_ms")) {
+			tb->rst_sys = 0;
+			uint64_t end = cycles + MS * strtoull(plus("spx_late_ms"), 0, 0);
+			while (cycles < end) tick();
+		}
 		for (int i = 0; i < 16; i++) tick();
 		tb->ioctl_index = 0x40;
 		tb->ioctl_download = 1;
@@ -471,6 +556,16 @@ int main(int argc, char **argv) {
 		tb->ioctl_download = 0;
 		printf("[%llu] keyboard ROM loaded (%zu bytes)\n", (unsigned long long)cycles, kb.size());
 	}
+	// the CPU waits for all three ROMs: an empty download stands in for
+	// one not given
+	for (int k = 0; k < 2; k++) {
+		if (plus(k ? "kbdrom" : "spxrom")) continue;
+		tb->ioctl_index = k ? 0x80 : 0x40;
+		tb->ioctl_download = 1;
+		for (int i = 0; i < 4; i++) tick();
+		tb->ioctl_download = 0;
+		tick();
+	}
 	tb->rst_sys = 0;
 	fflush(stdout);
 #ifdef SAVABLE
@@ -488,11 +583,21 @@ run:
 	FILE *pct = plus("pctrace") ? fopen(plus("pctrace"), "w") : nullptr;
 	uint32_t pct_last = 0; uint64_t pct_n = 0;
 	uint64_t pct_max = plus("pcmax") ? strtoull(plus("pcmax"), 0, 0) : 2000000;
+	// +pcram: only PCs in RAM (below 0x20000000), e.g. option ROM code copied there
+	bool pct_ram = plus("pcram");
 	// +stop_pc=hex: stop when curpc first equals it
 	uint32_t stop_pc = plus("stop_pc") ? strtoul(plus("stop_pc"), 0, 16) : 0;
+	bool stop_halt = plus("stop_halt");
 	if (plus("spxlog")) R->tb_vxt__DOT__spxlog = 1;
 	if (plus("pcwatch")) R->tb_vxt__DOT__pcwatch = strtoul(plus("pcwatch"), 0, 16);
 	const uint64_t MS = 50000;
+	if (plus("sgdump")) {	// the SGEC's mode and address filter, once at the start
+		auto *R = tb->rootp;
+#define SG(x) R->tb_vxt__DOT__sys__DOT__core__DOT__io__DOT__sgec__DOT__##x
+		printf("SGEC csr6 %08x valid %d hash %d om %d\n", (unsigned)SG(csr6_q), SG(flt_valid), SG(flt_hash), SG(om_q));
+		for (int i = 0; i < 16; i++) printf(" flt[%d] %012llx\n", i, (unsigned long long)SG(flt_mem)[i]);
+#undef SG
+	}
 	uint64_t start = cycles, prompt_at = 0;
 	const char *why = "max_ms";
 	for (;;) {
@@ -509,7 +614,7 @@ run:
 		if (qscr_ms != ~0ull && t == qscr_ms * MS) R->tb_vxt__DOT__qscr = 1;
 #ifdef SAVABLE
 		if (save && (save_pc ? R->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__curpc == save_pc
-		                     : xfer_at && cycles == xfer_at + 16)) {
+		                     : save_net ? net_frames_tx >= 1 : xfer_at && cycles == xfer_at + 16)) {
 			VerilatedSave sv;
 			sv.open(save);
 			sv << *tb;
@@ -522,13 +627,21 @@ run:
 			break;
 		}
 #endif
+		// +stop_halt: stop at a halt other than the power-up one (code 3)
+		if (stop_halt && R->tb_vxt__DOT__sys__DOT__core__DOT__dbg_halt &&
+		    R->tb_vxt__DOT__sys__DOT__core__DOT__dbg_haltcode != 3) {
+			printf("\n[%llu ms] halt code %u\n", (unsigned long long)(cycles / MS),
+			       (unsigned)R->tb_vxt__DOT__sys__DOT__core__DOT__dbg_haltcode);
+			why = "halt";
+			break;
+		}
 		if (stop_pc && R->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__curpc == stop_pc) {
 			why = "stop_pc";
 			break;
 		}
 		if (pct) {
 			uint32_t pc = R->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__curpc;
-			if (pc != pct_last) {
+			if (pc != pct_last && (!pct_ram || pc < 0x20000000)) {
 				pct_last = pc;
 				fprintf(pct, "%08x", pc);
 				for (int r = 0; r < 15; r++)
@@ -559,6 +672,17 @@ run:
 			restore = "";
 		}
 #endif
+		if (nvm_tx && net_frames_tx >= nvm_tx) {
+			printf("\n[%llu ms] mounting a blank NVR image\n", (unsigned long long)(cycles / MS));
+			tb->nv_mounted = 1; tick(); tb->nv_mounted = 0;
+			nvm_tx = 0;
+		}
+		if (tb->nv_rd && !tb->nv_ack) {
+			tb->nv_ack = 1;
+			for (int i = 0; i < 512; i++) { tb->nv_buff_addr = i; tb->nv_buff_wr = 1; tick(); }
+			tb->nv_buff_wr = 0; tick();
+			tb->nv_ack = 0;
+		}
 		if (type_s && R->tb_vxt__DOT__prompt && !prompt_at) {
 			type(type_s);
 			type("\r");
@@ -610,8 +734,9 @@ run:
 		if (h.cyc) printf("pc %08x sp %08x @%llu\n", h.pc, h.sp, (unsigned long long)h.cyc);
 	}
 	if (net)
-		printf("network: %llu frames sent, %llu received\n",
-		       (unsigned long long)net_frames_tx, (unsigned long long)net_frames_rx);
+		printf("network: %llu frames sent, %llu received (%llu broadcasts)\n",
+		       (unsigned long long)net_frames_tx, (unsigned long long)net_frames_rx,
+		       (unsigned long long)net_frames_junk);
 	{
 		auto *C = R;
 #define CPU(x) C->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__##x

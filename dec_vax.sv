@@ -86,10 +86,10 @@ localparam [0:0] SPX_GREY = 1'b0;
 localparam CONF_STR = {
 	"VXT2000;NET;",
 	"-;",
-	"F1,ROMBIN,Load ROM;",
+	"FS1,ROMBIN,Load ROM;",
 	"D0F2,ROMBIN,Load SPX ROM;",
 	"F3,ROMBIN,Load Keyboard ROM;",
-	"S0,NVR,NVR Image;",
+	"SC0,NVR,NVR Image;",
 	"T[11],Save NVR;",
 	"O[27],NVR Autosave,Off,On;",
 	"-;",
@@ -284,7 +284,7 @@ wire        led;
 
 assign DDRAM_CLK = clk_sys;
 
-vax_system #(.CLK_HZ(50000000), .CON_BAUD(9600), .CACHEIDX(`CACHEIDX)) vax
+vax_system #(.CLK_HZ(50000000), .CON_BAUD(9600), .CACHEIDX(`CACHEIDX), .SPX_ROM_REQ(!SPX_GREY)) vax
 (
 	.clk            (clk_sys),
 	.rst_mem        (rst_mem),

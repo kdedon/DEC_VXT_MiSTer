@@ -35,7 +35,8 @@
 module vax_system #(
 	parameter CLK_HZ   = 50000000,
 	parameter CON_BAUD = 9600,
-	parameter CACHEIDX = 10
+	parameter CACHEIDX = 10,
+	parameter SPX_ROM_REQ = 1       // the CPU waits for the SPX ROM too
 ) (
 	input             clk,
 	input             rst_mem,      // power-up reset (PLL not locked)
@@ -185,10 +186,16 @@ module vax_system #(
 	wire [24:0] ldr_byte_addr = ldr_spx ? SPXROM_BA + {7'd0, ioctl_addr[16:1], 1'b0, ioctl_addr[0]} :
 	                                      ROM_BA + {7'd0, ioctl_addr[17:0]};
 	reg         ldr_boot;       // a boot ROM has been downloaded
+	// a real VXT has all its ROMs at power-up: the CPU waits for the
+	// option and keyboard ROMs too, or one loaded later restarts it, and
+	// a restart under a running ROM loses its first netboot
+	wire        ldr_kbd = ioctl_index[7:0] == 8'h80 || ioctl_index[5:0] == 6'd3;
+	reg         dl_d, dl_spx, dl_kbd, spx_ok, kbd_ok;
 
 	initial begin
 		ldr_stb = 1'b0; ldr_busy = 1'b0; rom_ok = 1'b0; ldr_go_d = 1'b0;
 		ldr_boot = 1'b0;
+		dl_d = 1'b0; dl_spx = 1'b0; dl_kbd = 1'b0; spx_ok = 1'b0; kbd_ok = 1'b0;
 	end
 
 	wire st_busy, st_hold;
@@ -199,6 +206,14 @@ module vax_system #(
 	wire dma_done;
 	always @(posedge clk) begin
 		ldr_go_d <= ldr_go;
+		dl_d <= ioctl_download;
+		if (ioctl_download) begin
+			dl_spx <= ldr_spx;
+			dl_kbd <= ldr_kbd;
+		end else if (dl_d) begin
+			spx_ok <= spx_ok | dl_spx;
+			kbd_ok <= kbd_ok | dl_kbd;
+		end
 		if (ldr_go && !ldr_spx)
 			ldr_boot <= 1'b1;
 		if (ldr_go_d && !ldr_go && ldr_boot)
@@ -344,7 +359,12 @@ module vax_system #(
 	end
 
 	// ------------------------------------------------------------ resets
-	wire rst_pre = rst_mem | rst_sys | ~mem_ready | dma_en | ~rom_ok;
+	// an NVR image read in under a running ROM replaces state it keeps there
+	// (the context pointer its exception path builds a stack from): restart
+	// the CPU after it, as a ROM download does
+	wire nv_rest;
+	wire rst_pre = rst_mem | rst_sys | ~mem_ready | dma_en | ~rom_ok | nv_rest |
+	               ~(spx_ok | ~SPX_ROM_REQ[0]) | ~kbd_ok;
 	reg  rst_cpu;
 	initial rst_cpu = 1'b1;
 	always @(posedge clk) begin
@@ -493,14 +513,15 @@ module vax_system #(
 		if (nv_cpu_wr)
 			nv_dirty <= 1'b1;
 		if (nv_mounted) begin
-			nv_have <= nv_size != 64'd0;
+			nv_have <= nv_size != 64'd0 || !nv_readonly;
 			nv_ro   <= nv_readonly;
 		end
 		if (!nv_busy) begin
 			if (nv_mounted && nv_size != 64'd0) begin
 				nv_busy <= 1'b1; nv_dir <= 1'b0; nv_req <= 1'b1; nv_blk <= 4'd0;
 				nv_dirty <= 1'b0;
-			end else if ((nvr_save || nv_auto) && nv_have && !nv_ro) begin
+			end else if ((nv_mounted && !nv_readonly) ||
+			             ((nvr_save || nv_auto) && nv_have && !nv_ro)) begin
 				nv_busy <= 1'b1; nv_dir <= 1'b1; nv_req <= 1'b1; nv_blk <= 4'd0;
 				nv_dirty <= nv_cpu_wr;
 			end
@@ -522,6 +543,7 @@ module vax_system #(
 	assign nv_wr       = nv_req & nv_dir;
 	assign nv_addr     = {nv_blk, nv_buff_addr};
 	assign nv_we       = nv_busy & ~nv_dir & nv_ack & nv_buff_wr;
+	assign nv_rest     = nv_busy & ~nv_dir;
 	assign nv_buff_din = nv_dout;
 
 	// ------------------------------------------------------------ console
