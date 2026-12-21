@@ -494,11 +494,13 @@ module vax_system #(
 	// writable image
 	localparam integer NV_IDLE = CLK_HZ * 2;
 	reg        nv_have, nv_busy, nv_dir, nv_req, nv_ack_d;
+	reg        nv_mp, nv_mp_sz, nv_mp_ro;   // mount waiting for a transfer to stop
 	reg        nv_ro, nv_dirty, osd_d;
 	reg [27:0] nv_quiet;
 	reg  [3:0] nv_blk;
 	initial begin
 		nv_have = 1'b0; nv_busy = 1'b0; nv_req = 1'b0; nv_ack_d = 1'b0;
+		nv_mp = 1'b0; nv_mp_sz = 1'b0; nv_mp_ro = 1'b0;
 		nv_dir = 1'b0; nv_blk = 4'd0;
 		nv_ro = 1'b0; nv_dirty = 1'b0; osd_d = 1'b0; nv_quiet = 28'd0;
 	end
@@ -513,23 +515,31 @@ module vax_system #(
 		if (nv_cpu_wr)
 			nv_dirty <= 1'b1;
 		if (nv_mounted) begin
-			nv_have <= nv_size != 64'd0 || !nv_readonly;
-			nv_ro   <= nv_readonly;
+			nv_have  <= nv_size != 64'd0 || !nv_readonly;
+			nv_ro    <= nv_readonly;
+			nv_mp    <= 1'b1;
+			nv_mp_sz <= nv_size != 64'd0;
+			nv_mp_ro <= nv_readonly;
 		end
-		if (!nv_busy) begin
-			if (nv_mounted && nv_size != 64'd0) begin
+		if (!nv_busy && !nv_mounted) begin
+			if (nv_mp && nv_mp_sz) begin
 				nv_busy <= 1'b1; nv_dir <= 1'b0; nv_req <= 1'b1; nv_blk <= 4'd0;
-				nv_dirty <= 1'b0;
-			end else if ((nv_mounted && !nv_readonly) ||
+				nv_dirty <= 1'b0; nv_mp <= 1'b0;
+			end else if ((nv_mp && !nv_mp_ro) ||
 			             ((nvr_save || nv_auto) && nv_have && !nv_ro)) begin
 				nv_busy <= 1'b1; nv_dir <= 1'b1; nv_req <= 1'b1; nv_blk <= 4'd0;
-				nv_dirty <= nv_cpu_wr;
-			end
+				nv_dirty <= nv_cpu_wr; nv_mp <= 1'b0;
+			end else
+				nv_mp <= 1'b0;
+		end else if (nv_mounted && nv_req && !nv_ack) begin
+			// Main would serve a request still waiting into the new image
+			nv_req <= 1'b0; nv_busy <= 1'b0;
 		end else begin
 			if (nv_ack)
 				nv_req <= 1'b0;
 			if (nv_ack_d && !nv_ack) begin
-				if (nv_blk == 4'd15)
+				// a new mount cuts the transfer at the block boundary
+				if (nv_blk == 4'd15 || nv_mp)
 					nv_busy <= 1'b0;
 				else begin
 					nv_blk <= nv_blk + 4'd1;
@@ -543,7 +553,7 @@ module vax_system #(
 	assign nv_wr       = nv_req & nv_dir;
 	assign nv_addr     = {nv_blk, nv_buff_addr};
 	assign nv_we       = nv_busy & ~nv_dir & nv_ack & nv_buff_wr;
-	assign nv_rest     = nv_busy & ~nv_dir;
+	assign nv_rest     = (nv_busy & ~nv_dir) | (nv_mp & nv_mp_sz);
 	assign nv_buff_din = nv_dout;
 
 	// ------------------------------------------------------------ console

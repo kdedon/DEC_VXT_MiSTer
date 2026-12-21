@@ -418,6 +418,10 @@ int main(int argc, char **argv) {
 	// +nvmount_tx=N: mount a blank NVR image after N frames sent, as Main
 	// does when its OSD gets to the image after the ROM has started a boot
 	uint64_t nvm_tx = plus("nvmount_tx") ? strtoull(plus("nvmount_tx"), 0, 0) : 0;
+	// +mountrace: mount an image, serve three blocks, then mount another while
+	// the fourth request waits; the request must drop and a read of the new
+	// image start at block 0
+	int nvrace = plus("mountrace") ? 1 : 0;
 	// +pchist=N: the last N PCs (each change of curpc) with SP, at the end
 	struct H { uint32_t pc, sp; uint64_t cyc; };
 	size_t hist_n = plus("pchist") ? atoi(plus("pchist")) : 0, hist_i = 0;
@@ -677,7 +681,30 @@ run:
 			tb->nv_mounted = 1; tick(); tb->nv_mounted = 0;
 			nvm_tx = 0;
 		}
+		if (nvrace == 1) {
+			tb->nv_mounted = 1; tick(); tb->nv_mounted = 0;
+			nvrace = 2;
+		}
+		if (nvrace == 5 && tb->nv_rd && !tb->nv_ack) {
+			// Main holds the mount strobe for many clocks
+			tb->nv_mounted = 1; tick();
+			bool dropped = !tb->nv_rd, held = true;
+			for (int i = 0; i < 50; i++) {
+				tick();
+				dropped = dropped && !tb->nv_rd;
+				held = held && R->tb_vxt__DOT__sys__DOT__rst_cpu;
+			}
+			tb->nv_mounted = 0; tick(); tick();
+			unsigned blk = R->tb_vxt__DOT__sys__DOT__nv_blk;
+			held = held && R->tb_vxt__DOT__sys__DOT__rst_cpu;
+			bool ok = dropped && held && tb->nv_rd && blk == 0;
+			printf("%s: mountrace dropped %d, CPU held %d, then read %d at block %u\n",
+			       ok ? "PASS" : "FAIL", dropped, held, tb->nv_rd, blk);
+			tb->final();
+			return ok ? 0 : 1;
+		}
 		if (tb->nv_rd && !tb->nv_ack) {
+			if (nvrace) nvrace++;
 			tb->nv_ack = 1;
 			for (int i = 0; i < 512; i++) { tb->nv_buff_addr = i; tb->nv_buff_wr = 1; tick(); }
 			tb->nv_buff_wr = 0; tick();
