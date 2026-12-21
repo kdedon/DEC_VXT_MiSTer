@@ -130,6 +130,7 @@ module vax_system #(
 
 	output     [15:0] audio,
 	output      [7:0] leds,         // the diagnostic LEDs, 1 = lit
+	output      [3:0] kbd_leds,     // LK401: Hold, Lock, Compose, Wait; 1 = lit
 	output            led_user
 );
 
@@ -601,7 +602,7 @@ module vax_system #(
 		.ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
 		.ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
 		.ps2_key(ps2_key), .osd_open(osd_open),
-		.rxd(q_txd[2]), .txd(lk_line), .leds(), .audio(audio)
+		.rxd(q_txd[2]), .txd(lk_line), .leds(kbd_leds), .audio(audio)
 	);
 	vxt_dmouse #(.CLK_HZ(CLK_HZ)) mouse (
 		.clk(clk), .rst(rst_mem), .ps2_mouse(ps2_mouse),

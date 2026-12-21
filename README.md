@@ -110,6 +110,10 @@ The LK401 keyboard runs its own 4 KB 8051 ROM (DEC part `23-LK401`,
 `boot2.rom` to load it with the core, or load it with OSD **Load Keyboard
 ROM**.
 
+The LK401's Lock, Compose and Hold Screen lights show on the USB
+keyboard's Caps, Num and Scroll Lock. OSD **Keyboard LEDs** also draws all
+four, Wait included, in the bottom-right corner of the screen.
+
 ### SPX settings
 
 **Graphics** = `SPX colour` (or `SPX greyscale`) and **Display** =

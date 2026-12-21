@@ -27,6 +27,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/mcs51/mcs51_uart.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mcs51/mcs51.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/lk201/lk201.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/lk201/ps2_lk201.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lk201/lk_led_ovl.sv
 set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_kbd401.v
 set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_sgec.v
 set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_netring.v

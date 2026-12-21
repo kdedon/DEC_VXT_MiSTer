@@ -14,8 +14,9 @@
 
 module mcs51_uart (
 	input  logic       clk,
+	input  logic       ce,            // registers step only when ce is high
 	input  logic       rst_n,
-	input  logic       osc_ce,
+	input  logic       osc_ce,   // must be high only on cycles where ce is high, or ticks are lost
 	input  logic       ev_mc,      // once per machine cycle
 	input  logic       smod,
 	input  logic       t1_ovf,
@@ -53,11 +54,11 @@ module mcs51_uart (
 	// Justification: (reg-a) T1 overflow halver and mode-2 prescaler
 	logic t1_half;
 	logic [1:0] m2_pre;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) t1_half <= 1'b0;
 		else if (t1_ovf) t1_half <= !t1_half;
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) m2_pre <= 2'd0;
 		else if (osc_ce) m2_pre <= m2_pre + 2'd1;
 	end
@@ -74,7 +75,7 @@ module mcs51_uart (
 	logic [3:0] tx_cnt;         // bits remaining including stop
 	logic       txd_q;
 	logic       ti_set;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) tx_div <= 4'd0;
 		else if (tick_tx) tx_div <= tx_div + 4'd1;
 	end
@@ -85,7 +86,7 @@ module mcs51_uart (
 	logic [3:0] m0_cnt;
 	logic       m0_tx, m0_rx;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			tx_pend <= 1'b0; tx_busy <= 1'b0; tx_sh <= 10'h3FF; tx_cnt <= 4'd0; txd_q <= 1'b1;
 		end else begin
@@ -130,7 +131,7 @@ module mcs51_uart (
 	wire  maj = (rx_smp[0] & rx_smp[1]) | (rx_smp[0] & rx_smp[2]) | (rx_smp[1] & rx_smp[2]);
 	wire [3:0] rx_last = (mode == 2'd1) ? 4'd9 : 4'd10;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			rx_div <= 4'd0; rx_busy <= 1'b0; rx_bit <= 4'd0; rx_sh <= 9'h000; rx_smp <= 3'b111;
 			rxd_prev <= 1'b1; ri_set <= 1'b0; rx_data <= 8'h00; rb8_d <= 1'b0;
@@ -183,7 +184,7 @@ module mcs51_uart (
 	// ------------------------------------------------------------- mode 0
 	logic m0_clk;    // TXD shift clock
 	logic m0_d;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			m0_sh <= 8'h00; m0_cnt <= 4'd0; m0_tx <= 1'b0; m0_rx <= 1'b0; m0_clk <= 1'b1; m0_d <= 1'b1;
 		end else if (mode != 2'd0) begin
@@ -213,7 +214,7 @@ module mcs51_uart (
 	wire m0_ri_set = m0_rx && ev_mc && m0_cnt == 4'd1;
 
 	// SBUF (receive side) and SCON
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) sbuf_rx <= 8'h00;
 		else if (ri_set) sbuf_rx <= rx_data;
 		else if (m0_ri_set) sbuf_rx <= {rxd_i, m0_sh[7:1]};
@@ -226,7 +227,7 @@ module mcs51_uart (
 		if (ri_set || m0_ri_set) scon_hw[0] = 1'b1;
 		if (ri_set) scon_hw[2] = rb8_d;
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) scon <= 8'h00;
 		else if (wr_scon) scon <= (scon_hw & ~sfr_wmask) | (sfr_wdata & sfr_wmask);
 		else scon <= scon_hw;

@@ -17,8 +17,9 @@
 
 module lk201 (
 	input  logic         clk,
+	input  logic         ce,           // registers step only when ce is high
 	input  logic         rst_n,
-	input  logic         osc_ce,
+	input  logic         osc_ce,   // must be high only on cycles where ce is high, or ticks are lost
 	input  logic         lk401,
 	input  logic         rom_we,
 	input  logic [11:0]  rom_addr,
@@ -36,11 +37,11 @@ module lk201 (
 	logic        code_req, code_ack, hi_q;
 	logic [7:0]  p0_o, p1_o, p2_o, p3_o, p0_i;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (rom_we) rom[rom_addr] <= rom_data;
 		rom_q <= rom[code_addr[11:0]];
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin code_ack <= 1'b0; hi_q <= 1'b0; end
 		else begin
 			code_ack <= code_req && !code_ack;
@@ -77,7 +78,7 @@ module lk201 (
 	logic [6:0] kcnt_q;
 	// Justification: (reg-a) LK401 shift register and its output latch.
 	logic [7:0] sr_q, sro_q;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			p2_q <= 3'b111; kcnt_q <= 7'd0; sr_q <= 8'h00; sro_q <= 8'h00;
 		end else begin
@@ -106,7 +107,7 @@ module lk201 (
 	end
 
 	mcs51 #(.IRAM_AW(7), .HAS_T2(1'b0)) u_cpu (
-		.clk, .rst_n, .osc_ce,
+		.clk, .ce, .rst_n, .osc_ce,
 		.code_addr, .code_req, .code_ack, .code_data(hi_q ? 8'hFF : rom_q),
 		.xaddr(), .xdout(), .xwr(), .xrd(), .xack(1'b0), .xdin(8'hFF),
 		.p0_i, .p1_i(8'hFF), .p2_i, .p3_i({6'b000000, 1'b1, rxd}),   // P3.7-2: ID jumpers, LK201 = 0

@@ -36,8 +36,9 @@ module mcs51 #(
 	parameter bit PIN_S5P1 = 1'b0         // P1/P3 pin reads see the pins sampled at S5P1, before the timers' S5P2 sample
 ) (
 	input  logic        clk,
+	input  logic        ce,           // registers step only when ce is high
 	input  logic        rst_n,
-	input  logic        osc_ce,
+	input  logic        osc_ce,   // must be high only on cycles where ce is high, or ticks are lost
 
 	output logic [15:0] code_addr,
 	output logic        code_req,
@@ -74,7 +75,7 @@ module mcs51 #(
 
 	// ------------------------------------------------------------ phases
 	logic [3:0] ph;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) ph <= 4'd0;
 		else if (osc) ph <= (ph == 4'd11) ? 4'd0 : ph + 4'd1;
 	end
@@ -119,7 +120,7 @@ module mcs51 #(
 	// reached the T0/T1/INT samplers by then.
 	// Justification: (reg-a) pin samples at S5P1
 	logic [7:0] p1_s5, p3_s5;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin p1_s5 <= 8'hFF; p3_s5 <= 8'hFF; end
 		else if (osc && ph == 4'd7) begin p1_s5 <= p1_pin; p3_s5 <= p3_pin; end
 	end
@@ -127,7 +128,7 @@ module mcs51 #(
 	wire [7:0] p3_rd = PIN_S5P1 ? p3_s5 : p3_pin;
 
 	mcs51_tmr #(.HAS_T2(HAS_T2)) u_tmr (
-		.clk, .rst_n, .osc_ce(osc), .ev_inc, .ev_samp,
+		.clk, .ce, .rst_n, .osc_ce(osc), .ev_inc, .ev_samp,
 		.sfr_we, .sfr_waddr, .sfr_wdata, .sfr_wmask, .sfr_raddr,
 		.sfr_rdata(tmr_rdata), .sfr_hit(tmr_hit),
 		.pin_int0(p3_pin[2]), .pin_int1(p3_pin[3]), .pin_t0(p3_pin[4]), .pin_t1(p3_pin[5]),
@@ -138,7 +139,7 @@ module mcs51 #(
 	);
 
 	mcs51_uart u_uart (
-		.clk, .rst_n, .osc_ce(osc), .ev_mc, .smod(pcon[7]),
+		.clk, .ce, .rst_n, .osc_ce(osc), .ev_mc, .smod(pcon[7]),
 		.t1_ovf, .t2_ovf, .t2_rclk, .t2_tclk,
 		.sfr_we, .sfr_waddr, .sfr_wdata, .sfr_wmask, .sfr_raddr,
 		.sfr_rdata(uart_rdata), .sfr_hit(uart_hit),
@@ -156,7 +157,7 @@ module mcs51 #(
 	logic             iram_we;
 	logic [IRAM_AW-1:0] iram_waddr, iram_raddr;
 	logic [7:0]       iram_wdata, iram_q;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (iram_we) iram[iram_waddr] <= iram_wdata;
 		iram_q <= iram[iram_raddr];
 	end
@@ -308,7 +309,7 @@ module mcs51 #(
 			default: sfr_rd = tmr_hit ? tmr_rdata : (uart_hit ? uart_rdata : 8'hFF);
 		endcase
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (mr_go) begin
 			sfr_q <= sfr_rd;
 			mr_sfr_q <= !mr_ind && mr_addr[7];
@@ -512,7 +513,7 @@ module mcs51 #(
 	// interrupt request from the polled samples
 	logic [5:0] irq_samp, irq_poll;
 	wire  [5:0] irq_flags = {t2_f, ri_f | ti_f, tf1_f, ie1_f, tf0_f, ie0_f};
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			irq_samp <= 6'd0; irq_poll <= 6'd0;
 		end else if (ev_samp) begin
@@ -543,7 +544,7 @@ module mcs51 #(
 	assign xaddr = ext_addr;
 	assign xdout = acc;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			st <= StFetch;
 			pc <= 16'h0000;
@@ -721,30 +722,30 @@ module mcs51 #(
 		end
 	end
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) acc <= 8'h00;
 		else if (hit(A_ACC)) acc <= merge(acc, sfr_wdata, sfr_wmask);
 		else if (alu_fire && acc_we) acc <= acc_d;
 		else if (md_done) acc <= (op == 8'hA4) ? mul_fin[7:0] : (b == 8'h00 ? acc : div_fin[7:0]);
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) b <= 8'h00;
 		else if (hit(A_B)) b <= merge(b, sfr_wdata, sfr_wmask);
 		else if (alu_fire && b_we) b <= b_d;
 		else if (md_done) b <= (op == 8'hA4) ? mul_fin[15:8] : (b == 8'h00 ? b : div_fin[15:8]);
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) psw <= 8'h00;
 		else if (hit(A_PSW)) psw <= merge(psw, sfr_wdata, sfr_wmask);
 		else if (alu_fire && psw_we) psw <= psw_d;
 		else if (md_done) psw <= {1'b0, psw[6:3], (op == 8'hA4) ? (mul_fin[15:8] != 8'h00) : (b == 8'h00), psw[1:0]};
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) sp <= 8'h07;
 		else if (hit(A_SP)) sp <= merge(sp, sfr_wdata, sfr_wmask);
 		else if (alu_fire && sp_we) sp <= sp_d;
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin dpl <= 8'h00; dph <= 8'h00; end
 		else begin
 			if (hit(A_DPL)) dpl <= merge(dpl, sfr_wdata, sfr_wmask);
@@ -753,7 +754,7 @@ module mcs51 #(
 			else if (alu_fire && dptr_we) dph <= dptr_d[15:8];
 		end
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			pcon <= 8'h00; ie <= 8'h00; ip <= 8'h00;
 			p0 <= 8'hFF; p1 <= 8'hFF; p2 <= 8'hFF; p3 <= 8'hFF;

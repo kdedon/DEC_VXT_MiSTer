@@ -98,6 +98,7 @@ localparam CONF_STR = {
 	"D0O[26:25],SPX speed,20 MHz (VXT),25 MHz (LCSPX),Full;",
 	"O[5:4],Display,1024x768,1280x1024,1024x864 (mono);",
 	"O[7],Self-test,Banner only,Full;",
+	"O[31],Keyboard LEDs,Off,On;",
 	"O[10:8],Network,Off,eth0,eth1,wlan0,tap0,macvlan;",
 	"D2O[28],Serial port,MiSTer UART,vt-net;",
 	"D2O[30:29],vt-net mode,Raw (pty),Raw + TCP,Dial-out (Hayes),Answer (telnet);",
@@ -139,6 +140,7 @@ wire         img_mounted;
 wire         img_readonly;
 wire  [63:0] img_size;
 wire         vtnet_present;
+wire   [3:0] kbd_leds;      // LK401 lights: Hold, Lock, Compose, Wait
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(1)) hps_io
 (
@@ -156,6 +158,9 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(1)) hps_io
 
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
+	// LK401 Lock, Compose, Hold on the USB keyboard's Caps, Num, Scroll
+	.ps2_kbd_led_use(3'b111),
+	.ps2_kbd_led_status({kbd_leds[3], kbd_leds[1], kbd_leds[2]}),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
@@ -371,18 +376,27 @@ vax_system #(.CLK_HZ(50000000), .CON_BAUD(9600), .CACHEIDX(`CACHEIDX), .SPX_ROM_
 
 	.audio          (audio),
 	.leds           (diag_leds),
+	.kbd_leds       (kbd_leds),
 	.led_user       (led)
 );
 
 assign CLK_VIDEO = clk_vid;
 assign CE_PIXEL  = ce_pix;
 
-assign VGA_DE = ~(hblank | vblank);
-assign VGA_HS = hs;
-assign VGA_VS = vs;
-assign VGA_R  = vr;
-assign VGA_G  = vg;
-assign VGA_B  = vb;
+// keyboard lights over the picture (OSD Keyboard LEDs)
+reg  [4:0] ovl_s1, ovl_s2;
+always @(posedge clk_vid) begin
+	ovl_s1 <= {status[31], kbd_leds};
+	ovl_s2 <= ovl_s1;
+end
+wire hblank_o, vblank_o;
+lk_led_ovl kbd_ovl (
+	.clk(clk_vid), .ce_pix(ce_pix), .en(ovl_s2[4]), .pc(1'b0), .leds(ovl_s2[3:0]),
+	.r(vr), .g(vg), .b(vb), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank),
+	.r_o(VGA_R), .g_o(VGA_G), .b_o(VGA_B), .hs_o(VGA_HS), .vs_o(VGA_VS),
+	.hblank_o(hblank_o), .vblank_o(vblank_o)
+);
+assign VGA_DE = ~(hblank_o | vblank_o);
 
 assign AUDIO_S = 1;
 assign AUDIO_L = audio;

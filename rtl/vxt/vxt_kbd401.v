@@ -51,7 +51,7 @@ module vxt_kbd401 #(
 		.esc_ctrl3(1'b0), .fn_sel(2'd1), .lk401(1'b1), .matrix(matrix)
 	);
 	lk201 kbd (
-		.clk(clk), .rst_n(run_n), .osc_ce(sum[24]), .lk401(1'b1),
+		.clk(clk), .ce(1'b1), .rst_n(run_n), .osc_ce(sum[24]), .lk401(1'b1),
 		.rom_we(ld && ioctl_wr && ioctl_addr[26:12] == 15'd0),
 		.rom_addr(ioctl_addr[11:0]), .rom_data(ioctl_dout),
 		.matrix(matrix), .rxd(rxd), .txd(txd), .leds(leds), .beep(beep)

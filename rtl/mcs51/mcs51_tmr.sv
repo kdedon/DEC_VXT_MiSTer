@@ -14,8 +14,9 @@ module mcs51_tmr #(
 	parameter bit HAS_T2 = 1'b0
 ) (
 	input  logic       clk,
+	input  logic       ce,            // registers step only when ce is high
 	input  logic       rst_n,
-	input  logic       osc_ce,
+	input  logic       osc_ce,   // must be high only on cycles where ce is high, or ticks are lost
 	input  logic       ev_inc,
 	input  logic       ev_samp,
 
@@ -79,7 +80,7 @@ module mcs51_tmr #(
 	// Justification: (reg-a) previous pin samples for 1-to-0 detection
 	logic s_int0, s_int1, s_t0, s_t1, s_t2, s_t2ex;
 	logic t0_edge, t1_edge, t2_edge;   // pending count, consumed at ev_inc
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			{s_int0, s_int1, s_t0, s_t1, s_t2, s_t2ex} <= 6'b111111;
 		end else if (ev_samp) begin
@@ -90,7 +91,7 @@ module mcs51_tmr #(
 	wire fall_int1 = ev_samp && s_int1 && !pin_int1;
 	wire fall_t2ex = ev_samp && s_t2ex && !pin_t2ex;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			t0_edge <= 1'b0; t1_edge <= 1'b0; t2_edge <= 1'b0;
 		end else begin
@@ -172,7 +173,7 @@ module mcs51_tmr #(
 	end
 	assign t1_ovf = ovf1;
 
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			tl0 <= 8'h00; th0 <= 8'h00; tl1 <= 8'h00; th1 <= 8'h00; tmod <= 8'h00;
 		end else begin
@@ -206,7 +207,7 @@ module mcs51_tmr #(
 			tcon_hw[3] = !pin_int1;
 		end
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) tcon <= 8'h00;
 		else if (wr_tcon) tcon <= mrg(tcon_hw, sfr_wdata, sfr_wmask);
 		else tcon <= tcon_hw;
@@ -222,7 +223,7 @@ module mcs51_tmr #(
 	wire t2_baud = t2con[5] || t2con[4];
 	// Justification: (reg-a) fosc/2 prescaler for baud-generator mode
 	logic t2_half;
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) t2_half <= 1'b0;
 		else if (osc_ce) t2_half <= !t2_half;
 	end
@@ -251,7 +252,7 @@ module mcs51_tmr #(
 			end
 		end
 	end
-	always_ff @(posedge clk) begin
+	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
 			t2con <= 8'h00; t2mod <= 8'h00; rcap2l <= 8'h00; rcap2h <= 8'h00; tl2 <= 8'h00; th2 <= 8'h00;
 		end else if (HAS_T2) begin
