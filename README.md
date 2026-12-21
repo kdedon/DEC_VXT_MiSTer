@@ -36,6 +36,8 @@ the MiSTer to the VXT.
 
   The scaler can't take 130.8 MHz, so 1280x1024 uses a shorter line.
   `direct_video=1` gives the real raster; it needs an HDMI-to-VGA adapter.
+  Sync is separate H and V; `composite_sync=1` in `MiSTer.ini` puts
+  composite sync on H.
   With `vrr_mode` the HDMI output follows these rates.
 - SGEC Ethernet through the MiSTer's network (tested with `tap0` and
   `eth0`).
