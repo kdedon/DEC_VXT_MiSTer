@@ -366,9 +366,10 @@ module decunit(
 			D <= D << { mi, 2'b00 };
 			st <= S_DIVC;
 		end
-		/* DIV: subtract the divisor while it fits */
+		/* DIV: subtract the divisor while it fits, at most 9 times:
+		   with invalid digits it could fit forever */
 		S_DIVC: begin
-			if (B >= D) begin
+			if (md != 4'd9 && B >= D) begin
 				md <= md + 4'd1;
 				aop <= AO_DIV; k <= 0; cy <= 1;
 				aret <= S_DIVC; st <= S_ADD;
