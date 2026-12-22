@@ -34,6 +34,8 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
     ;@ tbirq=clock:ipl:vec[:period[:step]]  the bench requests a hardware
                              interrupt (hex), again period + step * (n / 2)
                              clocks after the n-th acknowledge
+    ;@ tbdrop=n              such a request is withdrawn n clocks after it came,
+                             if not acknowledged before
     ;@ disk0=pattern[:n][:ro] the image of RP07 unit 0 (disk1: unit 1) on
                              the RTL bench: a generated disk (see
                              sim/cpu_tb/tb_cpu.cpp), n sectors, read only
@@ -97,6 +99,8 @@ def directives(src):
                 d['env']['SOCHALT'] = '1'
             elif k == 'tbirq':
                 d['env']['TBIRQ'] = v
+            elif k == 'tbdrop':
+                d['env']['TBDROP'] = v
             elif k == 'expect':
                 for x in v.split(','):
                     r, _, val = x.partition(':')
@@ -149,7 +153,7 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
     # sim/obj_cpux/Vtb_cpu: "+verilator+rand+reset+2 +verilator+seed+7"
     args += os.environ.get('RTLARGS', '').split()
     env = dict(os.environ)
-    for k in ('DISK0', 'DISK1', 'SOCHALT', 'TBIRQ'):
+    for k in ('DISK0', 'DISK1', 'SOCHALT', 'TBIRQ', 'TBDROP'):
         env.pop(k, None)
     env.update(disks or {})
     out = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,

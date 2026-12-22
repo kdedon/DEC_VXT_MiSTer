@@ -1232,7 +1232,20 @@ bf_ro:	plus 0 0	resopflt eoi
 bf_r1:	plus argp0 0	crn		# 59 set cur reg num
 	plus crv 0	argd0		# 60 move val to dest
 	plus argp0 1	crn		# if two regs
-	plus crv 0	arg3 goto bf_common	# 60 move val to dest
+	plus crv 0	arg3		# 60 move val to dest
+# The field is an operand of its own, read before the last specifier (SRM
+# chapter 2, "Instruction interpretation"): if that has stepped one of its
+# registers, take the step (4 bytes) back from the value.
+	and savpsw C0	zcond goto bf_common
+	and savpsw 100	nzcond goto bf_down
+	and savpsw 40	nzcond goto bf_up0
+	minus arg3 4	arg3 goto bf_common
+bf_up0:	minus argd0 4	argd0 goto bf_common
+bf_down:
+	and savpsw 40	nzcond goto bf_down0
+	plus arg3 4	arg3 goto bf_common
+bf_down0:
+	plus argd0 4	argd0 goto bf_common
 bf_mem:
 # Normalize first
 	asr arg1 3	arg3		# 189 get byte offset
@@ -2659,7 +2672,7 @@ insque:
 	plus arg2 0	cpuaddr wmem long
 
 	# Set flags, arg4 < arg2
-	minus arg4 arg2		argd0 savc savnz eoi
+	minus arg4 arg2		argd0 savc savv savnz eoi
 #
 # REMQUE arg1,arg1p (entry,addr). As INSQUE: nothing is written before the
 # successor's backward link, the predecessor's forward link and addr in

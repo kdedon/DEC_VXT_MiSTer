@@ -1232,6 +1232,20 @@ initial fpd_active = 1'b0;
 	wire		arg_lit, arg_reg;
 	wire [3:0]	arg_sh; /* bit mapping */
 	reg [5:0]	arg_radd;	/* register change: -16..+16 */
+	/* the register the last specifier stepped, for bit fields in registers */
+	reg		lst_v, lst_dn;
+	reg [3:0]	lst_rn;
+	initial lst_v = 1'b0;
+	always @(posedge clk)
+		if (state == `ASETUP)
+			lst_v <= 1'b0;
+		else if (state == `ARG_ADDTO) begin
+			lst_v <= (arg_adec | arg_ainc | arg_aincd) && !a_emul;
+			lst_dn <= arg_adec;
+			lst_rn <= cur_reg_num_save;
+		end
+	wire		lst_r0 = lst_v && lst_rn == argp_regnum[0];
+	wire		lst_r1 = lst_v && lst_rn == argp_regnum[0] + 4'd1;
 	reg [3:0]	arg_rdbmsk, bcnt;
 	reg		arg_indir_loop;
 	reg		sp_absq;	/* ARG_ADDTO: an absolute address */
@@ -1534,12 +1548,16 @@ initial debug = 0;
 		    { 16'b0, cur_reg_val[15:0] } : cur_reg_val;
 		4'b1100: op_left = rmem_dat;
 		4'b1101: op_left =
-		    { 11'b0, intlvl, tx_intreq, rx_intreq,
-		      intrq, |cur_mod, 6'b0, argp_isreg[1], argp_isreg[0],
+		    { 11'b0, intlvl_q, tx_intreq, rx_intreq,
+		      intrq, |cur_mod, 3'b0, lst_dn, lst_r1, lst_r0,
+		      argp_isreg[1], argp_isreg[0],
 		      Ntmp, Ztmp, Vtmp, Ctmp };
-		/* <20:16>: the highest interrupt level requested,
+		/* <20:16>: the interrupt level requested when the interrupt
+		   was decided on,
 		   <15:14>: console transmit and receive requests,
 		   <13>: interrupt pending, <12>: not in kernel mode,
+		   <8:6>: the last specifier stepped a register: down, the
+		   one after argp0's, argp0's,
 		   <5:4>: argp1, argp0 are registers (an address can
 		   have bits 31:30 set too) */
 		4'b1110: op_left = alu_upper_res;
@@ -1787,6 +1805,17 @@ initial debug = 0;
 	 */
 	reg [15:0]	hwint;
 	wire [4:0]	intlvl;
+	/*
+	 * The level of the interrupt being taken. A device may withdraw its
+	 * request before the microcode reads the level: with the live one the
+	 * interrupt would go to the software vector of whatever is left, or of
+	 * level 0.
+	 */
+	reg [4:0]	intlvl_q;
+	initial intlvl_q = 5'd0;
+	always @(posedge clk)
+		if (!doing_intr || state == `ENDINST)
+			intlvl_q <= intlvl;
 	wire		intrq16;
 	wire		tx_intreq, rx_intreq;
 

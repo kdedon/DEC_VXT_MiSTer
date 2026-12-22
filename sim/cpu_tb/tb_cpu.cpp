@@ -30,7 +30,8 @@
 // acknowledges it; TBIRQ=clock:ipl:vector:period[:step] requests it again
 // period + step * (n / 2) (hex) clocks after the n-th acknowledge (n from
 // 0): pairs of requests, the second one step clocks later each pair; with
-// TRACE, "I clock" at each acknowledge.
+// TRACE, "I clock" at each acknowledge. TBDROP=n: a request not acknowledged
+// after n clocks is withdrawn, the next one comes as after an acknowledge.
 // SAVPC and SAVPSL are printed too.
 //
 // Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, served
@@ -186,6 +187,7 @@ int main(int argc, char **argv) {
 			irq_on = true;
 		}
 	}
+	uint64_t irq_drop = getenv("TBDROP") ? strtoull(getenv("TBDROP"), 0, 0) : 0;
 	tb->tb_ipl = 0;
 	tb->tb_vec = irq_vec;
 	tb->eval();
@@ -197,9 +199,9 @@ int main(int argc, char **argv) {
 		if (irq_on && cycles - t0 >= irq_at)
 			tb->tb_ipl = 0x10 | irq_ipl;
 		tick();
-		if (irq_on && tb->tb_iack) {
+		if (irq_on && (tb->tb_iack || (irq_drop && tb->tb_ipl && cycles - t0 >= irq_at + irq_drop))) {
 			if (trace)
-				printf("I %llu\n", (unsigned long long)cycles);
+				printf("%s %llu\n", tb->tb_iack ? "I" : "D", (unsigned long long)cycles);
 			irq_on = irq_per != 0;
 			irq_at = cycles - t0 + irq_per + irq_step * (irq_n++ / 2);
 			tb->tb_ipl = 0;
