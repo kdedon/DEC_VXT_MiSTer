@@ -23,7 +23,9 @@ module tb_spxmem;
 
 	vxt_spx_engine eng (
 		.clk(clk), .reset(rst), .sel(sel), .wr(wr), .addr(addr), .be(4'hF),
-		.wdata(wdata), .rdata(rdata), .ack(ack), .hcap(1'b0), .irq(), .tick(1'b0), .speed(2'd2),
+		.wdata(wdata), .rdata(rdata), .ack(ack), .hcap(1'b0), .irq(), .tick(1'b0), .vbs(1'b0),
+		.lego(1'b0), .lg_adr(22'd0), .lg_n(11'd0), .iw_req(), .iw_port(), .iw_d(), .iw_ack(1'b0),
+		.speed(2'd2),
 		.fb_busy(f_busy), .fb_burstcnt(f_bc), .fb_addr(f_addr), .fb_dout(f_dout),
 		.fb_dout_ready(f_rdy), .fb_rd(f_rd), .fb_din(f_din), .fb_be(f_be), .fb_we(f_we),
 		.cmap_we(), .cmap_adr(), .cmap_dat(),

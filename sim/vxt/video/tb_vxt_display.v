@@ -53,10 +53,12 @@ module tb_vxt_display (
         .clk_pix(clk_pix), .pix(pix), .x(x), .y(y), .de(de), .hs(hs), .vs(vs)
     );
 
+    wire iw_ack;
     vxt_bt459 u_dac (
         .clk(clk), .reset(reset), .sel(sel), .wr(wr), .addr(addr), .be(be),
         .wdata(wdata), .rdata(rdata), .ack(ack), .irq(irq),
         .ip_we(1'b0), .ip_idx(8'd0), .ip_rgb(24'd0), .ip_en(3'd0),
+        .iw_req(1'b0), .iw_port(2'd0), .iw_d(8'd0), .iw_ack(iw_ack),
         .planes2(planes2), .grey(grey),
         .clk_pix(clk_pix), .pix(pix), .px(x), .py(y), .de(de), .hs(hs),
         .vs(vs), .r(r), .g(g), .b(b), .de_o(de_o), .hs_o(hs_o), .vs_o(vs_o)

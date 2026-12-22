@@ -482,6 +482,7 @@ module vxt_io #(
 		.sel(sel_bt), .wr(pio_wr), .addr(pio_addr), .be(pio_be),
 		.wdata(pio_wdata), .rdata(bt_rdata), .ack(bt_ack), .irq(),
 		.ip_we(cp_ok), .ip_idx(cp_idx), .ip_rgb(cp_rgb), .ip_en(cp_en),
+		.iw_req(1'b0), .iw_port(2'd0), .iw_d(8'd0), .iw_ack(),
 		.planes2(1'b0), .grey(spx_grey),
 		.clk_pix(clk_pix), .pix(pix), .px(px), .py(py), .de(de),
 		.hs(hs), .vs(vs), .r(bt_r), .g(bt_g), .b(bt_b), .de_o(bt_de),
@@ -553,6 +554,7 @@ module vxt_io #(
 		.rom_ack(cpu_ack),
 		.eng_sel(e_sel), .eng_wr(e_wr), .eng_addr(e_addr), .eng_be(e_be),
 		.eng_wdata(e_wdata), .eng_rdata(e_rdata), .eng_ack(e_ack),
+		.line(1'b0), .vbs(), .vbf(), .lego(), .lg_adr(), .lg_n(),
 		.geom_ok(geom_ok), .geom(geom)
 	);
 
@@ -613,7 +615,9 @@ module vxt_io #(
 		vxt_spx_engine #(.SPX_DEBUG(SPX_DEBUG)) engine (
 			.clk(clk), .reset(rst),
 			.sel(x_sel), .wr(x_wr), .addr(x_addr), .be(x_be), .wdata(x_wd),
-			.rdata(x_rd), .ack(x_ack), .hcap(pw_v), .irq(spx_irq), .tick(tick),
+			.rdata(x_rd), .ack(x_ack), .hcap(pw_v), .irq(spx_irq), .tick(tick), .vbs(1'b0),
+			.lego(1'b0), .lg_adr(22'd0), .lg_n(11'd0),
+			.iw_req(), .iw_port(), .iw_d(), .iw_ack(1'b0),
 			.speed(spx_speed), .fb_busy(ef_busy), .fb_burstcnt(ef_bc), .fb_addr(ef_addr22),
 			.fb_dout(ef_dout), .fb_dout_ready(ef_rdy), .fb_rd(ef_rd),
 			.fb_din(ef_din), .fb_be(ef_be), .fb_we(ef_we),

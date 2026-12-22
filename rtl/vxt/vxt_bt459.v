@@ -25,6 +25,18 @@
 // Not modelled: overlay inputs (tied to 0), zoom, pan, interleave, block
 // mode, signature/test logic (those registers only store their values).
 //
+// SIG = 1 adds the signature analysis register ($020C-$020E: a 24-bit LFSR,
+// red in <7:0>, taps 23, 22, 20, 18 ... 2; it takes the inverted palette
+// output of the pixel whose px<1:0> equals test register <1:0>) and the
+// output comparator (test register <3> = red <7> or green <6> above blue
+// <5> or the 145 mV reference <4>, sampled left of the cursor's first column).  The
+// comparator works on codes, for doubly terminated outputs: sync on green
+// counts as 111 codes, the reference as 35 with pedestal, 55 without.
+// Both are copied to clk at the end of each line.
+//
+// iw_*: a write cycle from inside the board (port, data), carried out
+// between CPU cycles; iw_req is held until iw_ack.
+//
 // Cursor placement: a cursor (x) register value of CUR_XBIAS puts cursor
 // column 0 at active pixel 0; likewise CUR_YBIAS for rows. The defaults are
 // the SPX values from the NetBSD driver (360/37).
@@ -37,7 +49,8 @@
 
 module vxt_bt459 #(
     parameter CUR_XBIAS = 360,
-    parameter CUR_YBIAS = 37
+    parameter CUR_YBIAS = 37,
+    parameter SIG       = 0
 ) (
     input  wire        clk,
     input  wire        reset,
@@ -56,6 +69,11 @@ module vxt_bt459 #(
     input  wire [7:0]  ip_idx,
     input  wire [23:0] ip_rgb,
     input  wire [2:0]  ip_en,
+
+    input  wire        iw_req,
+    input  wire [1:0]  iw_port,
+    input  wire [7:0]  iw_d,
+    output reg         iw_ack,
 
     input  wire        planes2,
     input  wire        grey,
@@ -79,14 +97,17 @@ module vxt_bt459 #(
     // ------------------------------------------------------------------
     // CPU side
     // ------------------------------------------------------------------
-    wire [1:0] port = addr[15:14];
-    wire [7:0] d    = wdata[7:0];
+    wire       iw_go;
+    wire [1:0] port = iw_go ? iw_port : addr[15:14];
+    wire [7:0] d    = iw_go ? iw_d : wdata[7:0];
 
     reg [11:0] a;           // address register ADDR0-11
     reg [1:0]  cnt;         // R,G,B cycle counter
     reg [7:0]  red_q, grn_q;
     reg        rd_pend;
     reg [7:0]  ctl [0:15];  // $0200-$020F
+    reg [23:0] sar_c;       // signature and comparator, as of the last line end
+    reg        cmp_c;
     reg [7:0]  crs [0:15];  // $0300-$030F
 
     wire is_ovl  = (a[11:4] == 8'h10);
@@ -99,10 +120,11 @@ module vxt_bt459 #(
 
     wire ip_busy;
     wire acc    = sel & ~ack & ~ip_busy;
-    wire do_wr  = acc & wr;
+    assign iw_go = iw_req & ~iw_ack & ~sel & ~ip_busy;
+    wire do_wr  = (acc & wr) | iw_go;
     wire do_rd  = acc & ~wr & rd_pend;
     wire fin    = do_wr | do_rd;
-    wire wen    = do_wr & be[0];
+    wire wen    = do_wr & (be[0] | iw_go);
     wire last   = (cnt == 2'd2);
 
     wire pal_we = wen & (port == 2'd3) & last;
@@ -253,6 +275,10 @@ module vxt_bt459 #(
             else if (is_ctl)
                 rbyte = (a[3:0] == 4'h0) ? 8'h4A :
                         (a[3:1] == 3'b100) ? {4'h0, ctl[a[3:0]][3:0]} :
+                        (SIG != 0 && a[3:0] == 4'd11) ? {ctl[11][7:4], cmp_c, ctl[11][2:0]} :
+                        (SIG != 0 && a[3:0] == 4'd12) ? sar_c[7:0] :
+                        (SIG != 0 && a[3:0] == 4'd13) ? sar_c[15:8] :
+                        (SIG != 0 && a[3:0] == 4'd14) ? sar_c[23:16] :
                         ctl[a[3:0]];
             else if (is_rev)
                 rbyte = 8'hB0;
@@ -269,8 +295,10 @@ module vxt_bt459 #(
         if (reset) begin
             ack     <= 1'b0;
             rd_pend <= 1'b0;
+            iw_ack  <= 1'b0;
         end else begin
-            ack     <= fin;
+            ack     <= fin & ~iw_go;
+            iw_ack  <= iw_go;
             rd_pend <= acc & ~wr & ~rd_pend;
         end
     end
@@ -463,6 +491,77 @@ module vxt_bt459 #(
         else
             {r, g, b} <= rgb3;
     end
+
+    // ------------------------------------------------------------------
+    // Signature analysis register and output comparator
+    // ------------------------------------------------------------------
+    generate if (SIG != 0) begin : g_sig
+        // clk: a write to $020B-$020E is passed on as a toggle; the
+        // register itself holds still until the next write
+        reg  [3:0] ld_tg;       // <3> test, <2:0> signature bytes
+        always @(posedge clk) begin
+            if (reset)
+                ld_tg <= 4'd0;
+            else if (ctl_we && a[3:0] >= 4'd11 && a[3:0] != 4'd15)
+                ld_tg[a[1:0]] <= ~ld_tg[a[1:0]];
+        end
+
+        wire [3:0] ld_s;
+        vxt_vid_sync u_l3 (.clk(clk_pix), .d(ld_tg[3]), .q(ld_s[3]));
+        vxt_vid_sync u_l0 (.clk(clk_pix), .d(ld_tg[0]), .q(ld_s[0]));
+        vxt_vid_sync u_l1 (.clk(clk_pix), .d(ld_tg[1]), .q(ld_s[1]));
+        vxt_vid_sync u_l2 (.clk(clk_pix), .d(ld_tg[2]), .q(ld_s[2]));
+
+        reg  [7:0]  tst_p;
+        reg  [3:0]  ld_q;
+        reg  [1:0]  ph1, ph2;
+        reg  [23:0] sar;
+        reg         le2, le3, cmp, de_q, cap_tg;
+        wire        sar_fb = sar[23] ^ sar[22] ^ sar[20] ^ sar[18] ^ sar[16] ^ sar[14] ^
+                             sar[12] ^ sar[10] ^ sar[8] ^ sar[6] ^ sar[4] ^ sar[2];
+        wire [23:0] sar_nx = {sar[22:0], sar_fb} ^ ~{pal_q[7:0], pal_q[15:8], pal_q[23:16]};
+        wire [8:0]  cmp_a  = tst_p[7] ? {1'b0, rgb3[23:16]}
+                                      : {1'b0, rgb3[15:8]} + (p_cmd2[7] ? 9'd111 : 9'd0);
+        wire [8:0]  cmp_b  = tst_p[5] ? {1'b0, rgb3[7:0]} : p_cmd2[6] ? 9'd35 : 9'd55;
+
+        always @(posedge clk_pix) begin
+            if (ld_s[3] != ld_q[3]) tst_p <= ctl[11];
+            ph1  <= px[1:0];
+            ph2  <= ph1;
+            ld_q <= ld_s;
+            if (syn2[2] && ph2 == tst_p[1:0]) sar <= sar_nx;
+            if (ld_s[0] != ld_q[0]) sar[7:0]   <= ctl[12];
+            if (ld_s[1] != ld_q[1]) sar[15:8]  <= ctl[13];
+            if (ld_s[2] != ld_q[2]) sar[23:16] <= ctl[14];
+            // the pixel left of the cursor, in any of its 64 rows
+            le2  <= syn1[2] && dx1 == -14'sd1 && dy1[13:6] == 8'd0;
+            le3  <= le2;
+            if (le3) cmp <= (tst_p[7:4] != 4'd0) && cmp_a > cmp_b;
+            de_q <= de_o;
+            if (de_q && !de_o) cap_tg <= ~cap_tg;
+        end
+
+        // the line's blanking holds both still while clk copies them
+        wire cap_s;
+        reg  cap_q;
+        vxt_vid_sync u_cap (.clk(clk), .d(cap_tg), .q(cap_s));
+        always @(posedge clk) begin
+            cap_q <= cap_s;
+            if (cap_s != cap_q) begin
+                sar_c <= sar;
+                cmp_c <= cmp;
+            end
+            // a written byte reads back at once
+            if (ctl_we && a[3:0] == 4'd12) sar_c[7:0]   <= d;
+            if (ctl_we && a[3:0] == 4'd13) sar_c[15:8]  <= d;
+            if (ctl_we && a[3:0] == 4'd14) sar_c[23:16] <= d;
+        end
+    end else begin : g_nosig
+        always @(posedge clk) begin
+            sar_c <= 24'd0;
+            cmp_c <= 1'b0;
+        end
+    end endgenerate
 endmodule
 
 `default_nettype wire

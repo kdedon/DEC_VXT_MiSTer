@@ -24,6 +24,16 @@
 // geom gives vxt_video's compare points (h active, hsync start, hsync end,
 // h total - 1, the same in lines), geom_ok when they are consistent.
 //
+// LCSPX = 1 (VAXstation 4000 board): no ID probe; 0x100 has no raster
+// status bits but <5> run, <17> line counter bit 0, <18> in vertical sync,
+// <2:0> requests, cleared at vertical blank finish while <3> is set.  The
+// counter steps on line, from 0 when run is set; 0x110 holds vsync start
+// and finish, 0x114 vblank start and finish (the last line), as lines.
+// vbs and vbf pulse as the vblank start line ends and as the counter
+// wraps.  lego pulses with vbs while requests <1:0> are pending: the LEGO
+// table (0x118: <10:0> entries, <23:16> pixels to skip) starts at pixel
+// lg_adr, below the active display.
+//
 // CPU side: stb is the latched strobe for this window; ack is one clock
 // per reference. The CPU's strobe is low for at least two clocks between
 // references (vxt_io latches it), longer than the cache's acknowledge
@@ -32,7 +42,8 @@
 `default_nettype none
 
 module vxt_spx #(
-    parameter [3:0] MAJOR = 4'd0
+    parameter [3:0] MAJOR = 4'd0,
+    parameter       LCSPX = 0
 ) (
     input  wire        clk,
     input  wire        reset,
@@ -62,6 +73,13 @@ module vxt_spx #(
     input  wire [31:0] eng_rdata,
     input  wire        eng_ack,
 
+    input  wire        line,
+    output reg         vbs,
+    output reg         vbf,
+    output reg         lego,
+    output reg  [21:0] lg_adr,
+    output wire [10:0] lg_n,
+
     output reg         geom_ok,
     output reg  [95:0] geom
 );
@@ -75,7 +93,7 @@ module vxt_spx #(
             rgn = R_ROM;
         else if (adr[23:8] == 16'hB001)
             rgn = R_TIM;
-        else if (adr[23:2] == 22'h0C0840 && !we && fb_id)
+        else if (adr[23:2] == 22'h0C0840 && !we && fb_id && LCSPX == 0)
             rgn = R_ID;
         else
             rgn = R_ENG;
@@ -120,6 +138,11 @@ module vxt_spx #(
     // --------------------------------------------------------- registers
     reg  [31:0] t [0:7];            // 0x100-0x11C
     reg         tog;
+    reg  [10:0] ln;                 // line counter
+    wire [10:0] ln_n  = (ln >= t[5][26:16]) ? 11'd0 : ln + 11'd1;
+    wire        in_vs = t[0][5] && ln >= t[4][10:0] && ln < t[4][26:16];
+    wire [31:0] t0_rd = (LCSPX != 0) ? {t[0][31:19], in_vs, ln[0], t[0][16:0]}
+                                     : t[0] ^ {15'd0, tog, 1'b0, tog, 14'd0};
     wire        loc = live && !reg_ack && (rgn == R_TIM || rgn == R_ID ||
                       (rgn == R_ROM && we));
     wire        eng_w = eng_sel && we && adr[23:8] == 16'hB000;
@@ -127,9 +150,13 @@ module vxt_spx #(
 
     always @(posedge clk) begin
         reg_ack <= 1'b0;
+        vbs     <= 1'b0;
+        vbf     <= 1'b0;
+        lego    <= 1'b0;
         if (reset) begin
             for (i = 0; i < 8; i = i + 1) t[i] <= 32'd0;
             tog    <= 1'b0;
+            ln     <= 11'd0;
             fb_id  <= 1'b0;
             sp_out <= 1'b1;
             sp_cnt <= 8'd0;
@@ -145,18 +172,29 @@ module vxt_spx #(
                     sp_cnt <= 8'hFF;
                 end
             end
+            if (LCSPX != 0 && line && t[0][5]) begin
+                ln  <= ln_n;
+                vbs <= ln == t[5][10:0];
+                lego <= ln == t[5][10:0] && t[0][3] && t[0][1:0] != 2'd0;
+                if (ln >= t[5][26:16]) begin
+                    vbf <= 1'b1;
+                    if (t[0][3]) t[0][2:0] <= 3'd0;
+                end
+            end
             if (loc) begin
                 reg_ack <= 1'b1;
                 if (rgn == R_ID)
                     reg_rdat <= {MAJOR, 28'd0};
                 else if (adr[7:5] == 3'd0) begin
-                    reg_rdat <= t[adr[4:2]] ^ ((adr[4:2] == 3'd0) ? {15'd0, tog, 1'b0, tog, 14'd0} : 32'd0);
+                    reg_rdat <= (adr[4:2] == 3'd0) ? t0_rd : t[adr[4:2]];
                     if (adr[4:2] == 3'd0 && !we) tog <= ~tog;
                     if (we) begin
                         if (sel[0]) t[adr[4:2]][7:0]   <= wdat[7:0];
                         if (sel[1]) t[adr[4:2]][15:8]  <= wdat[15:8];
                         if (sel[2]) t[adr[4:2]][23:16] <= wdat[23:16];
                         if (sel[3]) t[adr[4:2]][31:24] <= wdat[31:24];
+                        // run set: the frame starts over
+                        if (adr[4:2] == 3'd0 && sel[0] && wdat[5] && !t[0][5]) ln <= 11'd0;
                     end
                 end else
                     reg_rdat <= 32'd0;
@@ -173,6 +211,12 @@ module vxt_spx #(
     wire [11:0] vse = t[4][27:16] + 12'd1;
     wire [11:0] vte = t[5][27:16];
     wire [11:0] va  = t[5][11:0] + 12'd1;
+
+    // expect: 1 DSP (12 x 12) with LCSPX, none without
+    wire [23:0] lg_p = ha * va;
+    assign lg_n = t[6][10:0];
+    always @(posedge clk)
+        lg_adr <= (LCSPX != 0) ? lg_p[21:0] + {14'd0, t[6][23:16]} : 22'd0;
 
     always @(posedge clk) begin
         geom    <= {ha, hss, hse, hte, va, vss, vse, vte};

@@ -3,6 +3,26 @@
 Choices made in the SPX engine and its bus interface, why, and the evidence.
 Newest first.
 
+## Register behaviour from the LCSPX self-test
+
+- **What:** four changes that apply to both boards:
+  * 0x316C <17:16> / <25:24> enable the CPU write / read plane masks
+    (0x3170 / 0x3174); with both clear, all planes. Reset clears them.
+  * COMMAND <18> on the fill and copy entries (0x2019, 0x201A and aliases)
+    masks the destination operand with SRCMASK. X operations and vectors
+    are unchanged.
+  * TBC +00C resets every FIFO whose bit is written as one, not only the
+    lowest.
+  * Byte and word writes to scanproc and TBC registers merge with the
+    stored value (the write starts one clock later to read it); bits that
+    act when written (FIFO reset, CMD, status clears) take only the lanes
+    written.
+- **Why:** the VAXstation 4000 LCSPX option ROM self-test (subtests 7, 11,
+  14, 20) and a random comparison with the LCSPX model failed without them.
+  VXT software: the kernel writes 0x316C = 0x0E0E0000 before the masks, the
+  X server's descriptors set <18> with <17>, where the result is the same,
+  and the kernel and X server write 0x1F and 3 to +00C.
+
 ## CPU waits for all three ROMs
 
 - **What:** the CPU leaves reset only after the boot, SPX and keyboard
