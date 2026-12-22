@@ -54,9 +54,6 @@ wire [1:0] ar = status[122:121];
 wire [11:0] arx_orig = (status[5:4] == 2'd1) ? 12'd5 : (status[5:4] == 2'd2) ? 12'd32 : 12'd4;
 wire [11:0] ary_orig = (status[5:4] == 2'd1) ? 12'd4 : (status[5:4] == 2'd2) ? 12'd27 : 12'd3;
 
-assign VIDEO_ARX = (!ar) ? arx_orig : (ar - 1'd1);
-assign VIDEO_ARY = (!ar) ? ary_orig : 12'd0;
-
 // Status bits
 //  0       reset
 //  3:1     memory: 18, 16, 12, 8, 4, 2, 6, 10 MB
@@ -66,7 +63,7 @@ assign VIDEO_ARY = (!ar) ? ary_orig : 12'd0;
 //          wlan0, tap0, macvlan
 //  11      save the NVR image (trigger)
 //  12      halt (trigger): the halt button, into the ROM console
-//  14:13   text colour
+//  15:14   scale: normal, V-integer, narrower/wider HV-integer
 //  16      power-on SDRAM test (0 = on)
 //  19:17   SDRAM read phase: 0 = calibrated, 1..4 = force phase 0..3
 //  21:20   fault finding: 1 = cache off, 2 = translation buffer off, 3 = both
@@ -104,6 +101,7 @@ localparam CONF_STR = {
 	"D2O[30:29],vt-net mode,Raw (pty),Raw + TCP,Dial-out (Hayes),Answer (telnet);",
 	"-;",
 	"O[122:121],Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"O[15:14],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"H1-;",
 	"H1O[16],Power-on SDRAM Test,On,Off;",
 	"H1O[19:17],SDRAM Read Phase,Calibrated,Force 0,Force 1,Force 2,Force 3;",
@@ -200,7 +198,7 @@ pll pll
 
 // scan-out pixel clock, per display mode: 1280x1024 130.8085 MHz (72.56 Hz)
 // with direct video, else 95 MHz (65.7 Hz, short h blanking; the scaler's
-// input tops out near 100 MHz), 1024x768 74.369664 MHz (72.00 Hz), 1024x864 mono
+// input fails timing above about 100 MHz), 1024x768 74.369664 MHz (72.00 Hz), 1024x864 mono
 // 67.09248 MHz (60 Hz, from the monitor's 54 kHz / 60 Hz; no timing document)
 wire clk_vid;
 wire [1:0] pix_sel;
@@ -396,7 +394,15 @@ lk_led_ovl kbd_ovl (
 	.r_o(VGA_R), .g_o(VGA_G), .b_o(VGA_B), .hs_o(VGA_HS), .vs_o(VGA_VS),
 	.hblank_o(hblank_o), .vblank_o(vblank_o)
 );
-assign VGA_DE = ~(hblank_o | vblank_o);
+video_freak video_freak (
+	.*,
+	.VGA_DE_IN(~(hblank_o | vblank_o)),
+	.ARX((!ar) ? arx_orig : (ar - 1'd1)),
+	.ARY((!ar) ? ary_orig : 12'd0),
+	.CROP_SIZE(12'd0),
+	.CROP_OFF(5'd0),
+	.SCALE({1'b0, status[15:14]})
+);
 
 assign AUDIO_S = 1;
 assign AUDIO_L = audio;

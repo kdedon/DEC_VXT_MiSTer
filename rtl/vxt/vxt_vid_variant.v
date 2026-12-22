@@ -9,8 +9,8 @@
 //   5  VX225     2-plane mono       1024x768  72 Hz
 //   6-7 as 0
 // rb selects reduced blanking for the 1280x1024 modes (pixel clock
-// 109.28 MHz instead of 130.808 MHz). vmode is also the pixel clock
-// select: 0 130.808, 1 109.28, 2 74.37, 3 69.20 MHz.
+// 95 MHz instead of 130.808 MHz). vmode is also the pixel clock
+// select: 0 130.808, 1 95, 2 74.37, 3 67.09 MHz.
 `default_nettype none
 
 module vxt_vid_variant (

@@ -167,7 +167,7 @@ module vax_system #(
 	wire       spx_grey = gfx_opt == 2'd2;
 	wire       spx_hi = disp_opt == 2'd1;
 	wire [2:0] spx_mon = spx_hi ? (spx_grey ? 3'd3 : 3'd0) : (spx_grey ? 3'd6 : 3'd2);
-	wire [1:0] vmode  = (disp_opt == 2'd1) ? 2'd1 :
+	wire [1:0] vmode  = (disp_opt == 2'd1) ? (direct_video ? 2'd0 : 2'd1) :
 	                    (disp_opt == 2'd2 && !spx) ? 2'd3 : 2'd2;
 
 	// ------------------------------------------------------------ ROM loader

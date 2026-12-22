@@ -6,10 +6,10 @@
 //
 // vmode selects the raster (pixel clock supplied on clk_pix):
 //   0  1280x1024 72 Hz  130.808 MHz  h 1280/32/160/224  v 1024/3/3/33
-//   1  1280x1024 72 Hz  109.28 MHz   h 1280/48/32/80    v 1024/3/7/20
-//      (reduced blanking, same active area, for <=110 MHz pixel clocks)
+//   1  1280x1024 66 Hz   95 MHz      h 1280/16/32/32    v 1024/3/3/33
+//      (short line for the scaler's input)
 //   2  1024x768  72 Hz   74.37 MHz   h 1024/16/128/128  v 768/1/6/22
-//   3  1024x864  60 Hz   69.20 MHz   h 1024/12/128/116  v 864/0/3/34
+//   3  1024x864  60 Hz   67.09 MHz   h 1024/48/64/112   v 864/3/1/28
 // (active/front porch/sync/back porch). hs/vs are active high.
 // vmode is sampled while reset is high; change it only under reset.
 //
@@ -224,16 +224,16 @@ module vxt_video #(
             t_va = 12'd1024; t_vss = 12'd1027; t_vse = 12'd1030; t_ve = 12'd1062;
         end
         2'd1: begin
-            t_ha = 12'd1280; t_hss = 12'd1328; t_hse = 12'd1360; t_he = 12'd1439;
-            t_va = 12'd1024; t_vss = 12'd1027; t_vse = 12'd1034; t_ve = 12'd1053;
+            t_ha = 12'd1280; t_hss = 12'd1296; t_hse = 12'd1328; t_he = 12'd1359;
+            t_va = 12'd1024; t_vss = 12'd1027; t_vse = 12'd1030; t_ve = 12'd1062;
         end
         2'd2: begin
             t_ha = 12'd1024; t_hss = 12'd1040; t_hse = 12'd1168; t_he = 12'd1295;
             t_va = 12'd768;  t_vss = 12'd769;  t_vse = 12'd775;  t_ve = 12'd796;
         end
         default: begin
-            t_ha = 12'd1024; t_hss = 12'd1036; t_hse = 12'd1164; t_he = 12'd1279;
-            t_va = 12'd864;  t_vss = 12'd864;  t_vse = 12'd867;  t_ve = 12'd900;
+            t_ha = 12'd1024; t_hss = 12'd1072; t_hse = 12'd1136; t_he = 12'd1247;
+            t_va = 12'd864;  t_vss = 12'd867;  t_vse = 12'd868;  t_ve = 12'd895;
         end
         endcase
     end

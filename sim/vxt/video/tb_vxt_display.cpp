@@ -38,11 +38,11 @@ struct Case {
 };
 static const Case cases[] = {
     {0, 0, 1280, 1024, 1696, 1063, 3822, false, false, "AA colour 1280x1024 72Hz 130.8MHz"},
-    {0, 1, 1280, 1024, 1440, 1054, 4575, false, false, "AA colour 1280x1024 72Hz RB 109.3MHz"},
+    {0, 1, 1280, 1024, 1360, 1063, 5263, false, false, "AA colour 1280x1024 66Hz short line 95MHz"},
     {1, 0, 1280, 1024, 1696, 1063, 3822, false, true,  "AA grey 1280x1024"},
     {2, 0, 1024,  768, 1296,  797, 6723, false, false, "AB colour 1024x768 72Hz 74.4MHz"},
     {3, 0, 1280, 1024, 1696, 1063, 3822, true,  true,  "AC mono 2-plane 1280x1024"},
-    {4, 0, 1024,  864, 1280,  901, 7226, true,  true,  "AD mono 2-plane 1024x864 60Hz 69.2MHz"},
+    {4, 0, 1024,  864, 1248,  896, 7452, true,  true,  "AD mono 2-plane 1024x864 60Hz 67.1MHz"},
     {5, 0, 1024,  768, 1296,  797, 6723, true,  true,  "VX225 mono 2-plane 1024x768"},
 };
 

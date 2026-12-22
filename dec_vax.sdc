@@ -19,7 +19,8 @@ derive_clock_uncertainty
 # and the terminal cross into it through synchronisers and dual-clock RAMs.
 # The pixel PLL powers up at the scaler rate (95 MHz), which Quartus
 # derives. pix_direct is the 130.8 MHz rate used only with direct video,
-# when the scaler's output is unused, so its paths into the scaler are cut.
+# when the scaler's output is unused, so its paths into the scaler are cut
+# (they miss 130.8 MHz by about 2.4 ns).
 set pix_clk [get_clocks -nowarn {*|pixclk|pll_i|*divclk}]
 if {[get_collection_size $pix_clk] > 0} {
     set pix_pin [get_pins -compatibility_mode {*|pixclk|pll_i|*|counter[0].output_counter|divclk}]

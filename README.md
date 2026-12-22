@@ -35,7 +35,9 @@ the MiSTer to the VXT.
   | 1280x1024, direct video | 130.8 MHz | 72.56 Hz |
 
   The scaler can't take 130.8 MHz, so 1280x1024 uses a shorter line.
-  `direct_video=1` gives the real raster; it needs an HDMI-to-VGA adapter.
+  `direct_video=1` gives the real raster; it needs an HDMI-to-VGA adapter
+  and has not been tried on hardware yet.
+  OSD **Scale** picks normal or integer scaling.
   Sync is separate H and V; `composite_sync=1` in `MiSTer.ini` puts
   composite sync on H.
   With `vrr_mode` the HDMI output follows these rates.

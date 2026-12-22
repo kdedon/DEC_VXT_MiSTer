@@ -749,6 +749,12 @@ run:
 	       (unsigned long long)(cycles / MS), why, (uint8_t)tb->leds,
 	       R->tb_vxt__DOT__sys__DOT__core__DOT__cpu__DOT__curpc);
 
+	// +timdump: the raster the video block runs (after the ROM set it)
+	if (plus("timdump")) {
+#define VR(x) R->tb_vxt__DOT__sys__DOT__core__DOT__io__DOT__video__DOT__##x
+		printf("raster: ok %d h %u %u %u %u  v %u %u %u %u\n", (int)VR(g_ok),
+		       VR(h_act), VR(h_ss), VR(h_se), VR(h_end), VR(v_act), VR(v_ss), VR(v_se), VR(v_end));
+	}
 	if (plus("trace_test")) {
 		int rc = trace_test(tb);
 		tb->final();
