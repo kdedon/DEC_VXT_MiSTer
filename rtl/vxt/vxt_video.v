@@ -6,7 +6,7 @@
 //
 // vmode selects the raster (pixel clock supplied on clk_pix):
 //   0  1280x1024 72 Hz  130.808 MHz  h 1280/32/160/224  v 1024/3/3/33
-//   1  1280x1024 66 Hz   95 MHz      h 1280/16/32/32    v 1024/3/3/33
+//   1  1280x1024 65.7 Hz 95 MHz      h 1280/16/32/32    v 1024/3/3/33
 //      (short line for the scaler's input)
 //   2  1024x768  72 Hz   74.37 MHz   h 1024/16/128/128  v 768/1/6/22
 //   3  1024x864  60 Hz   67.09 MHz   h 1024/48/64/112   v 864/3/1/28

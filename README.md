@@ -35,6 +35,7 @@ the MiSTer to the VXT.
   | 1280x1024, direct video | 130.8 MHz | 72.56 Hz |
 
   The scaler can't take 130.8 MHz, so 1280x1024 uses a shorter line.
+  The analog VGA output gets the same short line (0.84 us blanking).
   `direct_video=1` gives the real raster; it needs an HDMI-to-VGA adapter
   and has not been tried on hardware yet.
   OSD **Scale** picks normal or integer scaling.
