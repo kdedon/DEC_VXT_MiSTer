@@ -25,7 +25,7 @@
 //     (or to the receive input in internal loopback);
 //   - receive input stage: stores incoming frames in the receive FIFO
 //     (4 KB M10K), filters them against the setup-frame address table
-//     (14 x 48-bit, sequential compare), commits or rewinds per frame;
+//     (16 x 48-bit, sequential compare), commits or rewinds per frame;
 //   - CSR block (combinational read, ack = sel); CSR11-13 (diagnostic)
 //     are plain storage for the self-test's register check.
 // Descriptors are processed whole: a transmit descriptor is closed once
@@ -195,7 +195,7 @@ always @(posedge clk) begin
 end
 
 //--------------------------------------------------------------------
-// address filter table (setup frame), 14 entries used.  A setup frame
+// address filter table (setup frame), 16 entries.  A setup frame
 // with SDES1<25> set is an imperfect filtering frame: bytes 0-63 are
 // the 512-bit hash table (bit = CRC(destination)<8:0>, multicast only),
 // bytes 64-69 the one physical address (entry 8).
@@ -323,7 +323,7 @@ always @(posedge clk) begin
 		end else begin
 			if (cmp_run) begin
 				cmp_idx <= cmp_idx + 4'd1;
-				if (cmp_idx == 4'd13)
+				if (cmp_idx == 4'd15)	// result by byte 23, before the runt limit
 					cmp_run <= 1'b0;
 			end
 			if (cmp_v && flt_valid && flt_q == ri_dst && (!hp || cmp_qi == 4'd8))
@@ -439,7 +439,7 @@ wire        tx_space = (tf_used <= 13'd2048) && (txl_used < 5'd15);
 wire [7:0]  t_byte = t_word[t_addr[1:0]*8 +: 8];
 assign tf_we = (state == S_TBYTE) && !tx_setup && (tx_flen < FRAME_CAP);
 assign tf_wd = t_byte;
-assign flt_we = (state == S_TBYTE) && tx_setup && (so_cnt[2:0] == 3'd5) && (so_cnt[6:3] < 4'd14);
+assign flt_we = (state == S_TBYTE) && tx_setup && (so_cnt[2:0] == 3'd5);
 assign flt_waddr = so_cnt[6:3];
 assign hsh_we = (state == S_TBYTE) && tx_setup && !so_cnt[6];
 assign hsh_waddr = so_cnt[5:0];
