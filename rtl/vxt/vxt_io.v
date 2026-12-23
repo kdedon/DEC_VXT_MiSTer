@@ -612,7 +612,7 @@ module vxt_io #(
 	wire        tick = vs_s && !vs_q;
 
 	generate if (SPX_ENGINE) begin : g_eng
-		vxt_spx_engine #(.SPX_DEBUG(SPX_DEBUG)) engine (
+		vxt_spx_engine #(.SPX_DEBUG(SPX_DEBUG), .FIFO_EMPTY_BITS(0)) engine (
 			.clk(clk), .reset(rst),
 			.sel(x_sel), .wr(x_wr), .addr(x_addr), .be(x_be), .wdata(x_wd),
 			.rdata(x_rd), .ack(x_ack), .hcap(pw_v), .irq(spx_irq), .tick(tick), .vbs(1'b0),

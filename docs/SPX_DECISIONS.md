@@ -259,3 +259,13 @@ Newest first.
   system clocks; fetching 32 bits per ack in 64-longword bursts took up to
   1011 of them under engine load, so lines came out stale. Now the worst
   is 419, and engine copies got faster too.
+
+## FIFO empty status bits off
+
+- **What:** cp_int_status bits 11, 15, 19 and 23 are no longer set at each
+  frame tick when a FIFO is empty (`FIFO_EMPTY_BITS` 0 in vxt_io).
+- **Why:** the kernel clears the mask, clears status 0x00FFFF1F and waits
+  for those bits to read clear, then sets the mask to 0x00888810
+  (K:3B6E3, 3C86E). Its interrupt handler counts bits 0x00888800 in a
+  device error word (K:3CBCC), so the bits counted false errors every frame.
+  Nothing waits for them to be set.

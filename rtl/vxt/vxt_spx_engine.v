@@ -211,8 +211,8 @@
 //     sets the sticky flag at 0x39BF0000 bit 1.  Pages 0-2 alias as in simh
 //     (register = addr[9:2]); page 3 holds CMDALT/WRITE_MASK/READ_MASK.
 //   * Other registers are stored and read back with no effect.
-//   * cp_int_status bit 11+4n (FIFO n empty) is a guess for the kernel's
-//     poll of 0x00888810 (FIFO_EMPTY_BITS); simh never sets it.
+//   * cp_int_status bit 11+4n (FIFO n empty, FIFO_EMPTY_BITS) is off in
+//     vxt_io: the kernel's handler counts bits 0x00888800 as errors.
 //   * FIFOs 2 and 3 have pointers and counts but no storage.
 //
 // Address map (pa = 0x38000000 + {addr, 2'b00}):
