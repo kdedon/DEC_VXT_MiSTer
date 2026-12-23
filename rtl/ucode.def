@@ -2069,9 +2069,8 @@ cmpc5_exit:
 #
 calls:
 	and arg2 arg2		cpuaddr rmem word	# the entry mask first
-	plus arg1 0		crw
+	plus arg1 0		argd1		# numarg, stored last
 	and rmemdat 3000	nzcond goto call_bad	# <13:12> must be zero
-	minus arg3 4		cpuaddr wmem long # store numarg on stack
 	minus arg3 4		arg1		# AP: the numarg longword
 	and 2000 2000		argp0		# CALLS
 	and arg1 3		argp1
@@ -2088,7 +2087,6 @@ call_c:
 	and arg3 3		argp1	# stack align bits
 	bic 3 arg3		arg3	# arg3 now aligned stack
 call_c2:
-	and rmemdat FFFF	argd1	# save entry word
 	and rmemdat FFF		arg4 pushm	# R11..R0, PC, FP, AP (arg3 moves down)
 # the mask/PSW longword and the condition handler
 	shl argp1 E		argd0	# stack align in bit 15-14
@@ -2101,6 +2099,11 @@ call_c2:
 	minus arg3 4		cpuaddr wmem long
 	and 0 0			crw	# zero longword
 	minus arg3 8		cpuaddr wmem long
+# CALLS: numarg last, after every write below it could fault
+	and argp0 argp0		zcond goto call_pc
+	plus argd1 0		crw
+	and arg1 arg1		cpuaddr wmem long
+call_pc:
 # PC first: the procedure's code is prefetched while the rest runs
 	and F F			crn
 	plus arg2 2		crw wreg # set PC
@@ -2112,7 +2115,7 @@ call_c2:
 	and C C			crn
 	and arg1 arg1		crw wreg # set AP to arglist
 # PSW: T kept, DV and IV from entry mask <15:14> (to bits 7 and 5)
-	shr argd1 9		arg4
+	shr rmemdat 9		arg4	# still the entry word
 	and arg4 60		arg4
 	and arg4 40		argd0
 	plus arg4 argd0		arg4
