@@ -118,6 +118,7 @@ static size_t tx_pos;
 static std::vector<Frame> rx_seen;	// frames the SGEC received
 static Frame rx_cur;
 static int tx_stall_cycles;
+static int abort_on_last;		// raise tx_abort with the last byte of a frame
 // receive FIFO drained at 4 bytes per 20 clocks, slower than the line
 static int rx_fifo, rx_fifo_max, rx_room_waits;
 
@@ -133,6 +134,7 @@ static void sgec_pre_edge()
 		t->tx_data = f[tx_pos];
 		t->tx_last = (tx_pos == f.size() - 1);
 	}
+	if (abort_on_last) t->tx_abort = t->tx_valid && t->tx_last;
 }
 
 static void sgec_post_edge(bool took)
@@ -279,6 +281,33 @@ int main(int argc, char **argv)
 	run(3000);
 	CHECK(from_guest.size() == 1 && from_guest[0] == mkframe(64, 1), "TX after Main restart");
 	CHECK(rx_seen.size() == 1 && rx_seen[0] == mkframe(65, 2), "RX after Main restart");
+
+	// SGEC reset inside a frame: the part taken is dropped, the next frame is whole
+	{
+		from_guest.clear();
+		tx_q.push_back(mkframe(300, 6));
+		for (int i = 0; i < 20000 && tx_pos < 150; i++) tick();
+		CHECK(tx_pos >= 150, "cut frame not taken");
+		tx_q.pop_front(); tx_pos = 0;		// the SGEC stops sending
+		t->tx_abort = 1; run(8); t->tx_abort = 0;
+		tx_q.push_back(mkframe(100, 7));
+		run(3000);
+		CHECK(from_guest.size() == 1 && from_guest[0] == mkframe(100, 7),
+		      "frame after a reset inside a frame: %zu frames, len %zu", from_guest.size(),
+		      from_guest.empty() ? 0 : from_guest[0].size());
+		// reset with nothing in progress, and one held in the same clock as
+		// the last byte: both frames kept
+		from_guest.clear();
+		t->tx_abort = 1; run(8); t->tx_abort = 0;
+		tx_q.push_back(mkframe(80, 8));
+		abort_on_last = 1;
+		run(3000);
+		abort_on_last = 0; t->tx_abort = 0;
+		tx_q.push_back(mkframe(90, 9));
+		run(3000);
+		CHECK(from_guest.size() == 2 && from_guest[0] == mkframe(80, 8) && from_guest[1] == mkframe(90, 9),
+		      "frames around an idle reset: %zu", from_guest.size());
+	}
 
 	// disable: magic withdrawn, TX dropped without stalling
 	t->enable = 0;

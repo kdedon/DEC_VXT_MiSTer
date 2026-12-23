@@ -55,6 +55,7 @@ module vxt_netring #(
 	input  wire [7:0]  tx_data,
 	input  wire        tx_last,
 	output wire        tx_ready,
+	input  wire        tx_abort,	// the SGEC is in reset: drop a frame begun
 	output reg         rx_valid,
 	output reg  [7:0]  rx_data,
 	output reg         rx_last,
@@ -141,7 +142,9 @@ always @(posedge clk) begin
 		cap_cnt <= 12'd0;
 		cap_full <= 1'b0;
 	end else begin
-		if (tx_take) begin
+		if (tx_abort && !(tx_take && tx_last))
+			cap_cnt <= 12'd0;
+		else if (tx_take) begin
 			cap_w <= cap_m;
 			if (tx_last) begin
 				cap_cnt <= 12'd0;

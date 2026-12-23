@@ -645,7 +645,7 @@ module vax_system #(
 		.enable(net_iface != 3'd0), .iface(net_iface),
 		.mac_ok(mac_done), .mac(niaddr),
 		.main_mac_ok(mm_ok), .main_mac(mm),
-		.tx_valid(n_txv), .tx_data(n_txd), .tx_last(n_txl), .tx_ready(n_txr),
+		.tx_valid(n_txv), .tx_data(n_txd), .tx_last(n_txl), .tx_ready(n_txr), .tx_abort(rst_cpu),
 		.rx_valid(n_rxv), .rx_data(n_rxd), .rx_last(n_rxl), .rx_room(n_rxr),
 		.ddr_busy(nr_busy), .ddr_burstcnt(nr_bc), .ddr_addr(nr_addr),
 		.ddr_dout(ddr_dout), .ddr_dout_ready(nr_rdy), .ddr_rd(nr_rd),
