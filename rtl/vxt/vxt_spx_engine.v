@@ -2501,6 +2501,8 @@ always @(posedge clk) begin
                 s_n    <= 6'd0;
                 if (sr_fin) begin e_stream_done <= 1'b1; e_st <= E_DONE; end
                 else e_st <= E_SR;
+            end else if (cpu_req && !cpu_done) begin    // FIFO full: the put is not taken
+                e_ret <= E_SRP; e_st <= E_CPU;
             end
         end
 
