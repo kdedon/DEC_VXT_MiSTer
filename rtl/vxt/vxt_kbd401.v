@@ -66,7 +66,7 @@ module vxt_kbd401 #(
 	always @(posedge clk) begin
 		if (cnt == HALF - 1) begin cnt <= 16'd0; tone <= ~tone; end
 		else cnt <= cnt + 16'd1;
-		audio <= beep[3] ? 16'd0 : tone ? {1'b0, vol, 11'd0} : -{1'b0, vol, 11'd0};
+		audio <= beep[3] ? 16'd0 : tone ? {4'd0, vol, 8'd0} : -{4'd0, vol, 8'd0};
 	end
 
 endmodule
