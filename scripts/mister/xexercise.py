@@ -14,8 +14,9 @@ Expose, draws, round-trips with GetInputFocus and holds for --hold seconds
 captured. Every error and event received is printed on one line; a
 successful run ends with "OK <test>" and exit status 0. The client speaks the
 raw protocol over TCP port 6000+DISP with no authorization, so the server
-must accept unauthenticated connections.  --test takes a comma-separated
-list; "unseen" runs every engine path test (named after the SPX entry and
+must accept unauthenticated connections. A caption window at the top
+left (off with --no-caption) shows the test name and its expect text.
+--test takes a comma-separated list; "unseen" runs every engine path test (named after the SPX entry and
 X server descriptor it drives) in one connection and ends with a summary.
 """
 import argparse
@@ -2289,9 +2290,69 @@ def t_text_box_line(t):
         free_gc(t, gl)
     check(t, "line above and below the text box", exp)
 
+CAP_X, CAP_Y, CAP_PAD = 8, 8, 6
+
+
+def wrap(s, cols):
+    out, line = [], ""
+    for word in s.split():
+        if line and len(line) + 1 + len(word) > cols:
+            out.append(line)
+            line = ""
+        while len(word) > cols:
+            out.append(word[:cols])
+            word = word[cols:]
+        line = line + " " + word if line else word
+    return out + [line] if line else out
+
+
+def caption_open(x, t, name, expect):
+    """Black-on-white window at the top left, clear of the test window:
+    the test name, a rule, then the expect text. Its content depends only
+    on the test, so every run draws the same pixels. Returns the window id
+    or None."""
+    if not t.font or t.cap_font is None:
+        return None
+    asc, desc, cw = t.cap_font
+    cap_w = t.wx - 2 * CAP_X
+    if cap_w < 160:
+        print("caption: no room left of the test window")
+        return None
+    cols = (cap_w - 2 * CAP_PAD) // cw
+    lh = asc + desc
+    rows = wrap("expect: " + expect, cols)
+    rows = rows[:max(0, (t.wy - 2 * CAP_Y - 4 * CAP_PAD) // lh - 1)]
+    cap_h = 4 * CAP_PAD + lh * (1 + len(rows))
+    cw_id = x.alloc_id()
+    x.req(1, 0, x.pack("IIhhHHHHII", cw_id, x.root, CAP_X, CAP_Y, cap_w, cap_h,
+                       1, 1, 0, 0x2 | 0x8 | 0x200 | 0x800)
+          + x.pack("IIII", t.c["white"], t.c["black"], 1, 0x8000))
+    x.req(8, 0, x.pack("I", cw_id))
+    deadline = time.time() + 3
+    try:
+        while x.handle(x.read_packet(deadline - time.time())) != 12:
+            pass
+    except TimeoutError:
+        print("caption: no Expose within 3 s; drawing anyway")
+    g = x.create_gc(cw_id, foreground=t.c["black"], background=t.c["white"],
+                    font=t.font)
+    y = CAP_PAD + asc
+    x.image_text(cw_id, g, CAP_PAD, y, ("test " + name)[:cols])
+    y += desc + CAP_PAD
+    x.segments(cw_id, g, [(CAP_PAD, y, cap_w - CAP_PAD - 1, y)])
+    y += CAP_PAD + asc
+    for r in rows:
+        x.image_text(cw_id, g, CAP_PAD, y, r)
+        y += lh
+    x.req(60, 0, x.pack("I", g))
+    x.sync()
+    return cw_id
+
+
 def run_one(x, t, name, hold):
     fn, bg, expect = TESTS[name]
     print("=== %s\nexpect: %s" % (name, expect))
+    cap = caption_open(x, t, name, expect) if t.caption else None
     t.name, t.bad, t.need = name, [], []
     nbad = len(x.bad)
     t.win = w = x.alloc_id()
@@ -2328,6 +2389,8 @@ def run_one(x, t, name, hold):
         pass
     x.req(60, 0, x.pack("I", t.gc))
     x.req(4, 0, x.pack("I", w))
+    if cap:
+        x.req(4, 0, x.pack("I", cap))
     x.sync()
     if len(x.bad) > nbad:
         fail = (fail + "; " if fail else "") + "%d protocol error(s)" % (
@@ -2354,6 +2417,9 @@ def main():
                     help="dec_fonts: local copy of the served font directory")
     ap.add_argument("--fontpath", default="//tftp/10.0.9.1/vxt/fonts/dec/"
                     "fonts.dir", help="dec_fonts: font path element to add")
+    ap.add_argument("--no-caption", dest="caption", action="store_false",
+                    help="no caption window (test name and expected "
+                    "drawing, top left)")
     ap.add_argument("--list", action="store_true", help="list tests")
     a = ap.parse_args()
     if a.list:
@@ -2400,6 +2466,11 @@ def main():
         fnames = x.list_fonts("*", 1)
         t.font = x.open_font(fnames[0]) if fnames else None
         print("'fixed' unavailable; fallback %s" % (fnames[:1],))
+    t.caption, t.cap_font = a.caption, None
+    if t.caption and t.font:
+        q = x.query_font(t.font)
+        if q and q[2]:
+            t.cap_font = (q[0], q[1], max(v[2] for v in q[2].values()))
 
     failed = []
     try:
