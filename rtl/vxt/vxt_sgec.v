@@ -382,8 +382,8 @@ always @(posedge clk) begin
 					rf_fstart <= rf_wptr + {12'd0, rf_we};
 				end else
 					rf_wptr <= rf_fstart;
-				if (!ri_drop_n && ri_lost && !mfc_clr && mfc != 16'hffff)
-					mfc <= mfc + 16'd1;
+				if (!ri_drop_n && ri_lost && ri_pass && ri_len >= RUNT_LEN)
+					mfc <= mfc_clr ? 16'd1 : mfc + {15'd0, mfc != 16'hffff};
 			end else
 				ri_act <= 1'b1;
 		end
