@@ -2071,8 +2071,10 @@ calls:
 	and arg2 arg2		cpuaddr rmem word	# the entry mask first
 	plus arg1 0		argd1		# numarg, stored last
 	and rmemdat 3000	nzcond goto call_bad	# <13:12> must be zero
+	and rmemdat FFFF	argp0		# entry word: <31:16> may be anything
+	bis argp0 2000		argp0		# CALLS bit
+	minus arg3 1		cpuaddr rmem byte wint	# numarg's top byte writable?
 	minus arg3 4		arg1		# AP: the numarg longword
-	and 2000 2000		argp0		# CALLS
 	and arg1 3		argp1
 	bic 3 arg1		arg3 goto call_c2
 
@@ -2082,15 +2084,35 @@ calls:
 callg:
 	and arg2 arg2		cpuaddr rmem word # reg mask
 	and rmemdat 3000	nzcond goto call_bad	# <13:12> must be zero
-	and 0 0			argp0	# CALLG
+	and rmemdat FFFF	argp0	# entry word, CALLG
 call_c:
 	and arg3 3		argp1	# stack align bits
 	bic 3 arg3		arg3	# arg3 now aligned stack
 call_c2:
-	and rmemdat FFF		arg4 pushm	# R11..R0, PC, FP, AP (arg3 moves down)
+# The frame's lowest byte is probed for writing first: with the numarg
+# probe or the first push, every page is checked before memory changes,
+# and a fault restarts with the popped operands intact.
+	and argp0 FFF		arg4
+	shr arg4 1		argd0	# bit count of the mask
+	and argd0 555		argd0
+	minus arg4 argd0	arg4
+	shr arg4 2		argd0
+	and argd0 333		argd0
+	and arg4 333		arg4
+	plus arg4 argd0		arg4
+	shr arg4 4		argd0
+	plus arg4 argd0		arg4
+	and arg4 F0F		arg4
+	shr arg4 8		argd0
+	plus arg4 argd0		arg4
+	and arg4 1F		arg4
+	shl arg4 2		arg4
+	minus arg3 arg4		arg4
+	minus arg4 14		cpuaddr rmem byte wint	# below PC, FP, AP, mask, handler
+	and argp0 FFF		arg4 pushm	# R11..R0, PC, FP, AP (arg3 moves down)
 # the mask/PSW longword and the condition handler
 	shl argp1 E		argd0	# stack align in bit 15-14
-	bis argp0 argd0		argd0	# CALLS/CALLG bit
+	and argp0 2FFF		arg4	# CALLS/CALLG bit, mask
 	bis argd0 arg4		argd0
 	shl argd0 10		argd0	# put in bit 31-16
 	and psl FFE0		arg4
@@ -2099,8 +2121,8 @@ call_c2:
 	minus arg3 4		cpuaddr wmem long
 	and 0 0			crw	# zero longword
 	minus arg3 8		cpuaddr wmem long
-# CALLS: numarg last, after every write below it could fault
-	and argp0 argp0		zcond goto call_pc
+# CALLS: numarg last
+	and argp0 2000		zcond goto call_pc
 	plus argd1 0		crw
 	and arg1 arg1		cpuaddr wmem long
 call_pc:
@@ -2115,7 +2137,7 @@ call_pc:
 	and C C			crn
 	and arg1 arg1		crw wreg # set AP to arglist
 # PSW: T kept, DV and IV from entry mask <15:14> (to bits 7 and 5)
-	shr rmemdat 9		arg4	# still the entry word
+	shr argp0 9		arg4	# the entry word
 	and arg4 60		arg4
 	and arg4 40		argd0
 	plus arg4 argd0		arg4
@@ -2149,6 +2171,23 @@ ret_2:
 # PUSHR arg1=mask, arg2=sp: R14..R0 of the mask pushed, SP written last
 pushr:
 	plus arg2 0	arg3
+	and arg1 7FFF	arg4
+	shr arg4 1	argd0		# bit count of the mask
+	and argd0 5555	argd0
+	minus arg4 argd0	arg4
+	shr arg4 2	argd0
+	and argd0 3333	argd0
+	and arg4 3333	arg4
+	plus arg4 argd0	arg4
+	shr arg4 4	argd0
+	plus arg4 argd0	arg4
+	and arg4 F0F	arg4
+	shr arg4 8	argd0
+	plus arg4 argd0	arg4
+	and arg4 1F	arg4 zcond goto pushr_1
+	shl arg4 2	arg4
+	minus arg3 arg4	cpuaddr rmem byte wint	# the lowest byte writable?
+pushr_1:
 	and arg1 7FFF	pushm regm
 	and E E		crn
 	plus arg3 0	crw wreg eoi
