@@ -277,10 +277,10 @@ host that answers), then **Start**. **Save** adds it to the Create menu;
 The VXT serial port is on the MiSTer UART at 9600 baud, 8N1
 (`/dev/ttyS1`).
 
-With `vt-netd` running on the MiSTer, OSD **Serial port** = `vt-net` moves
-it from the UART to the network (port label `vxt0`); **vt-net
-mode** picks a pty (`/run/mister-serial/vxt0`, optionally also raw TCP), a
-Hayes modem, or a telnet login on TCP 2300. Both items stay greyed until
+With `vt-netd` running on the MiSTer, OSD **Serial port** = `Network` moves
+it from the UART to the network (port label `vxt0`); **Net lines** picks
+`Raw`, a pty (`/run/mister-serial/vxt0`), `Raw+TCP`, the pty plus raw TCP,
+`Dial-out`, a Hayes modem, or `Answer`, a telnet login on TCP 2300. Both items stay greyed until
 `vt-netd` answers. Answer mode exposes the port to the LAN without TLS.
 
 ### What you see
@@ -332,8 +332,8 @@ font path, in Terminal Manager **Customize** or from an X client, to
 | SPX speed | 20 MHz (VXT), 25 MHz (LCSPX), Full | SPX drawing engine clock |
 | Display | 1024x768, 1280x1024, 1024x864 | Resolution; 1024x864 is mono only |
 | Self-test | Banner only, Full | Power-on self-test depth |
-| Serial port | MiSTer UART, vt-net | Where the VXT serial port goes; vt-net is greyed out until vt-netd answers |
-| vt-net mode | Raw (pty), Raw + TCP, Dial-out (Hayes), Answer (telnet) | vt-netd service for the serial port |
+| Serial port | UART, Network | Where the VXT serial port goes; greyed out until vt-netd answers |
+| Net lines | Raw, Raw+TCP, Dial-out, Answer | vt-netd service for the serial port: pty, pty + TCP, Hayes modem, telnet |
 | Network | Off, eth0, eth1, wlan0, tap0, macvlan | Host interface for the Ethernet; tap0 and eth0 tested |
 | Aspect Ratio | Original, Full Screen, [ARC1], [ARC2] | |
 | Halt | | Stops the CPU at the `>>>` prompt |
