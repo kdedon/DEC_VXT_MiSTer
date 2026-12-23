@@ -87,7 +87,9 @@ localparam [4:0]
 	S_RWB   = 5'd17;
 
 localparam [11:0] FRAME_CAP = 12'd2048;	// bytes stored per frame
-localparam [13:0] RUNT_LEN  = 14'd24;	// shorter frames are dropped
+// Shorter frames are dropped.  The chip's limit is 64 bytes, but frames
+// from the line here are not padded as a wire would pad them.
+localparam [13:0] RUNT_LEN  = 14'd24;
 localparam [31:0] CSR6_MBO  = 32'h01e7f000;
 localparam [30:0] CSR6_INIT = 31'h02000000;	// burst limit 1
 
@@ -200,7 +202,8 @@ end
 // the 512-bit hash table (bit = CRC(destination)<8:0>, multicast only),
 // bytes 64-69 the one physical address (entry 8).
 //--------------------------------------------------------------------
-(* ramstyle = "no_rw_check, MLAB" *) reg [47:0] flt_mem [0:15];
+localparam [13:0] FLT_N = 14'd16;
+(* ramstyle = "no_rw_check, MLAB" *) reg [47:0] flt_mem [0:FLT_N-1];
 reg  [7:0]  hsh_mem [0:63];
 wire        flt_we, hsh_we;
 wire [3:0]  flt_waddr;
@@ -276,7 +279,7 @@ reg  [47:0] ri_dst;
 reg  [15:0] ri_tl;
 reg         ri_match;
 reg         cmp_run, cmp_v;
-reg  [15:0] mfc;		// missed frame count
+reg  [15:0] mfc;		// CSR10<MFC>: frames passing the filter lost for lack of room
 reg  [31:0] ri_crc;
 wire        mfc_clr = csr_rd & (addr == 4'd10);
 
@@ -305,7 +308,14 @@ always @(posedge clk) begin
 	rf_q <= rf_mem[rf_rptr_d[11:0]];
 end
 
-// destination compare: starts after byte 5, one entry per clock
+// destination compare: starts after byte 5, one entry per clock.  Entry
+// k is read k+1 and compared k+2 clocks after byte 5, so the match is
+// final FLT_N+1 clocks after it.  Bytes come at most one per clock, so the
+// last byte of the shortest frame kept, where the frame is accepted, can
+// come RUNT_LEN-6 clocks after byte 5: RUNT_LEN must be at least FLT_N+8.
+generate if (RUNT_LEN < FLT_N + 14'd8) begin : g_cmp_budget
+	sgec_filter_compare_slower_than_runt_limit u_err ();	// stops the build
+end endgenerate
 wire [7:0]  hsh_rd = hsh_mem[ri_crc_n[8:3]];
 always @(posedge clk) begin
 	if (reset) begin
@@ -323,7 +333,7 @@ always @(posedge clk) begin
 		end else begin
 			if (cmp_run) begin
 				cmp_idx <= cmp_idx + 4'd1;
-				if (cmp_idx == 4'd15)	// result by byte 23, before the runt limit
+				if ({10'd0, cmp_idx} == FLT_N - 14'd1)
 					cmp_run <= 1'b0;
 			end
 			if (cmp_v && flt_valid && flt_q == ri_dst && (!hp || cmp_qi == 4'd8))
