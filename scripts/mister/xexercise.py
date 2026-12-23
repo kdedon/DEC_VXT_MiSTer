@@ -336,9 +336,9 @@ class X:
         self.req(72, fmt, self.pack("IIHHhhBBxx", d, gc, w, h, x, y, 0, depth)
                  + data)
 
-    def get_image(self, d, x, y, w, h):
-        r = self.reply(self.req(73, 2, self.pack("IhhHHI", d, x, y, w, h,
-                                                 0xFFFFFFFF)))
+    def get_image(self, d, x, y, w, h, fmt=2, mask=0xFFFFFFFF, timeout=10.0):
+        r = self.reply(self.req(73, fmt, self.pack("IhhHHI", d, x, y, w, h,
+                                                   mask)), timeout)
         return None if r is None else (r[1], r[32:])
 
     # --- image formats ---------------------------------------------------
@@ -604,6 +604,42 @@ def t_getimage(t):
                   % (name, xx, yy, got[yy][xx], exp[yy][xx]))
         bad += len(miss)
     return "%d pixel mismatches" % bad if bad else None
+
+
+@test((255, 255, 200), "1024x256 depth-1 pixmap (32 KB) written with "
+      "PutImage, read back whole with GetImage and compared byte for byte; "
+      "its top-left 400x300 copied to the window black on yellow")
+def t_getimage1(t):
+    x, w, c = t.x, t.win, t.c
+    PW, PH = 1024, 256
+    bits = [[((xx * 0x9E37 ^ yy * 0x85EB) >> 9 & 1) ^ (xx // 16 + yy) & 1
+             for xx in range(PW)] for yy in range(PH)]
+    exp = x.encode_bitmap(bits, PW, PH)
+    pm = x.create_pixmap(1, PW, PH)
+    pg = x.create_gc(pm, foreground=1, background=0, graphics_exposures=0)
+    x.put_image(0, pm, pg, PW, PH, 0, 0, 1, exp)
+    r = x.get_image(pm, 0, 0, PW, PH, timeout=60.0)
+    x.change_gc(t.gc, foreground=c["black"], background=c["yellow"])
+    x.copy_plane(pm, w, t.gc, 0, 0, 0, 0, W, H)
+    free_gc(t, pg)
+    free_pixmap(t, pm)
+    if r is None:
+        return "GetImage failed"
+    got = r[1][:len(exp)]
+    stride = len(exp) // PH
+    rows = [yy for yy in range(PH)
+            if got[yy * stride:(yy + 1) * stride]
+            != exp[yy * stride:(yy + 1) * stride]]
+    print("getimage1: depth %d, %d bytes, %d bad rows" % (r[0], len(r[1]),
+                                                          len(rows)))
+    for yy in rows[:10]:
+        g, e = got[yy * stride:(yy + 1) * stride], exp[yy * stride:(yy + 1) * stride]
+        i = next((i for i in range(len(e)) if i >= len(g) or g[i] != e[i]), 0)
+        print("  row %d first bad byte %d got %s expected %s"
+              % (yy, i, g[i:i + 8].hex(), e[i:i + 8].hex()))
+    if r[0] != 1 or len(r[1]) < len(exp):
+        return "depth %d, %d of %d bytes" % (r[0], len(r[1]), len(exp))
+    return "%d bad rows" % len(rows) if rows else None
 
 
 @test((200, 220, 255), "depth-1 pixmap (outline, diagonal, filled circle, "
