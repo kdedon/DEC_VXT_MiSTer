@@ -37,6 +37,7 @@ static std::deque<Frame> rx_queue;
 static size_t rx_pos;
 static int rx_gap;
 static bool honor_room;		// start a frame only with rx_room, as vxt_netring does
+static bool force_line;		// one byte every clock, rx_room ignored
 static bool guard;		// DMA writes only to the rings and RX buffers
 static bool dma_wr_ok(uint32_t a);
 
@@ -63,8 +64,8 @@ static void tick() {
 	t->rx_last = 0;
 	if (!rx_queue.empty()) {
 		if (rx_gap > 0) rx_gap--;
-		else if (honor_room && rx_pos == 0 && !t->rx_room) {}
-		else if (honor_room || rnd() % 3 != 0) {
+		else if (honor_room && !force_line && rx_pos == 0 && !t->rx_room) {}
+		else if (honor_room || force_line || rnd() % 3 != 0) {
 			Frame &f = rx_queue.front();
 			t->rx_valid = 1;
 			t->rx_data = f[rx_pos];
@@ -85,7 +86,7 @@ static void tick() {
 	}
 	if (rxv) {
 		if (++rx_pos == rx_queue.front().size()) {
-			rx_queue.pop_front(); rx_pos = 0; rx_gap = honor_room ? 16 : 3 + rnd() % 20;
+			rx_queue.pop_front(); rx_pos = 0; rx_gap = (honor_room || force_line) ? 16 : 3 + rnd() % 20;
 		}
 	}
 	t->sel = 0; t->wr = 0;
@@ -552,6 +553,127 @@ int main(int argc, char **argv) {
 		guard = false;
 		printf("stress: %d iterations, %zu frames received\n", iters, rx_got.size());
 	}
+	// receive list of one descriptor, CSR3 written again after each frame
+	const uint32_t ONEDESC = 0x1800;
+	auto rx_stop_at = [&](uint32_t d) {
+		wcsr(CSR6, rcsr(CSR6) & ~NICSR6_SR);
+		wait_csr5(NICSR5_RS, 0, true);
+		wcsr(CSR3, d);
+		wcsr(CSR6, rcsr(CSR6) | NICSR6_SR);
+	};
+	{
+		honor_room = true;
+		zeinit();
+		run(3000);
+		memset(mem + ONEDESC, 0, 32);
+		wr16(ONEDESC + 10, 2046);
+		wr32(ONEDESC + 12, RXBUF);
+		wr16(ONEDESC + 2, OW);
+		rx_stop_at(ONEDESC);
+		// a frame at a time, the next once the buffer is given back (boot replies)
+		std::deque<Frame> want;
+		for (int i = 0; i < 20; i++) want.push_back(fcs(mkframe(enaddr, 60 + 37 * i, 300 + i)));
+		rx_queue.push_back(mkframe(enaddr, 60, 300));
+		std::deque<Frame> got;
+		int unsusp = 0;
+		for (int c = 0; c < 400000 && got.size() < want.size(); c++) {
+			tick();
+			if (!t->irq) continue;
+			wcsr(CSR5, rcsr(CSR5));
+			if (rd16(ONEDESC + 2) & OW) continue;
+			int len = rd16(ONEDESC + 2);
+			got.push_back(Frame(mem + RXBUF, mem + RXBUF + len));
+			// as the boot ROM: wait until the list is seen used up
+			int k = 0;
+			while (k < 400 && (rcsr(CSR5) & NICSR5_RS) != 0x00800000) { delay(5); k++; }
+			if (k == 400) unsusp++;
+			wr32(ONEDESC, 0);
+			wr16(ONEDESC + 2, OW);
+			wcsr(CSR3, ONEDESC);
+			wcsr(CSR2, 1);
+			int i = got.size();
+			if (i < 20) rx_queue.push_back(mkframe(enaddr, 60 + 37 * i, 300 + i));
+		}
+		CHECK(unsusp == 0, "one-buffer ring: %d times not suspended after the frame", unsusp);
+		size_t ok = 0;
+		for (size_t k = 0; k < got.size() && k < want.size(); k++) ok += same(got[k], want[k]);
+		CHECK(got.size() == want.size() && ok == want.size(), "one-buffer ring: %zu frames, %zu right, of %zu",
+		      got.size(), ok, want.size());
+		rx_queue.clear(); rx_pos = 0;
+	}
+
+	// missed frame count: no buffer, receive FIFO's frame list full
+	{
+		static const uint8_t other[6] = { 0x08, 0x00, 0x2b, 0x99, 0x99, 0x99 };
+		honor_room = false; force_line = true;
+		zeinit();
+		run(3000);
+		memset(mem + ONEDESC, 0, 32);		// not owned
+		rx_stop_at(ONEDESC);
+		delay(100);
+		rcsr(CSR10);
+		for (int i = 0; i < 16; i++) rx_queue.push_back(mkframe(enaddr, 60, 400 + i));
+		for (int i = 0; i < 5; i++) rx_queue.push_back(mkframe(other, 60, 420 + i));
+		for (int i = 0; i < 3; i++) rx_queue.push_back(mkframe(enaddr, 60, 430 + i));
+		while (!rx_queue.empty()) tick();
+		delay(20);
+		uint32_t m = rcsr(CSR10) & 0xffff;
+		CHECK(m == 3, "missed frames %u, want 3 (frames for others left out)", m);
+		// a frame lost in the clock of the read
+		rx_queue.push_back(mkframe(enaddr, 60, 440));
+		while (rx_pos < 59) tick();
+		tick();				// the last byte; the FCS's last 4 clocks later
+		delay(3);
+		m = rcsr(CSR10) & 0xffff;		// in the clock the frame ends
+		CHECK(m == 0, "missed frames %u at the read", m);
+		delay(20);
+		m = rcsr(CSR10) & 0xffff;
+		CHECK(m == 1, "missed frames %u, the loss in the read clock", m);
+		force_line = false;
+		rx_queue.clear(); rx_pos = 0;
+	}
+
+	// perfect filter: all 16 setup frame entries
+	{
+		honor_room = true;
+		zeinit();
+		run(3000);
+		memset(mem + SETUP, 0, 128);
+		for (int k = 0; k < 16; k++) {
+			uint8_t a[6] = { 0x09, 0x00, 0x2b, 0x00, 0x01, (uint8_t)k };
+			memcpy(mem + SETUP + 8 * k, k ? a : enaddr, 6);
+		}
+		int idx = nexttx;
+		wr16(tdesc(idx) + 6, TDES1_DT_SETUP);
+		wr16(tdesc(idx) + 10, 128);
+		wr32(tdesc(idx) + 12, SETUP);
+		wr32(tdesc(idx), 0);
+		wr16(tdesc(idx) + 2, OW);
+		zekick();
+		inq++;
+		if (++nexttx == TXDESCS) nexttx = 0;
+		run(3000);
+		rx_got.clear(); rx_got_rdes0.clear();
+		std::deque<Frame> want;
+		for (int k : { 13, 14, 15, 16, 0 }) {
+			uint8_t a[6] = { 0x09, 0x00, 0x2b, 0x00, 0x01, (uint8_t)k };
+			Frame f = mkframe(k ? a : enaddr, 64, 500 + k);
+			rx_queue.push_back(f);
+			if (k != 16) want.push_back(fcs(f));
+		}
+		{	// shortest frame kept, at one byte a clock: entry 16 decided in time
+			uint8_t a[6] = { 0x09, 0x00, 0x2b, 0x00, 0x01, 15 };
+			Frame f = mkframe(a, 20, 520);
+			rx_queue.push_back(f); want.push_back(fcs(f, false));
+		}
+		run(20000);
+		size_t ok = 0;
+		for (size_t k = 0; k < rx_got.size() && k < want.size(); k++) ok += same(rx_got[k], want[k]);
+		CHECK(rx_got.size() == want.size() && ok == want.size(), "16 filter entries: %zu frames, %zu right, of %zu",
+		      rx_got.size(), ok, want.size());
+		CHECK((rcsr(CSR10) & 0xffff) == 0, "filter: missed frames");
+	}
+
 	printf("cycles %llu, irqs %d (TI %d, RI %d)\n", (unsigned long long)cyc, n_irq, n_ti, n_ri);
 	printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
 	delete t;
