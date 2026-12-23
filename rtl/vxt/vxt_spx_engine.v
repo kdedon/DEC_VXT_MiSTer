@@ -491,19 +491,31 @@ reg        x_go, x_run, x_cor;
 reg [31:0] r_org, d_mask;
 reg [5:0]  d_len;
 reg        d_dbl;
-// pattern store: one row per entry, W pixels repeated across 16 bytes
+// pattern store: for each row, the 8 bytes a beat takes at each rotation.
+// A row of W pixels has W rotations (W = 4, pixels abcd: abcdabcd, bcdabcda,
+// cdabcdab, dabcdabc).
 reg [3:0]  p_wm, p_hm;      // W-1, H-1
 reg [2:0]  p_pl;            // stipple plane
 reg [8:0]  p_n, p_i;        // pixels to load, loaded
-reg [127:0] p_acc, p_row;
-reg        p_we, p_ld;
+reg [127:0] p_acc;          // the row's pixels, shifted in at the top
+reg [4:0]  p_k;             // pixels shifted into p_acc for the row
+reg        p_ld;
 reg [3:0]  p_wa, p_y, p_py, p_px, p_xi, p_rot;
 reg        o_pat;           // rectangle source is the pattern
 reg [15:0] x_lab;           // pattern kind: 0x0011, 0x2012 or 0x2014
-(* ramstyle = "M10K" *) reg [127:0] p_ram [0:15];
+wire        p_wr;           // p_acc holds a rotation of the loaded row
+wire [3:0]  p_ws;           // which one
+wire [3:0]  p_rn;           // rotation of the beat read next
+// W-1 of each stored row, 4 bits a row
+reg  [63:0] p_rw;
+always @(posedge clk) if (p_wr) p_rw[{p_wa, 2'b00} +: 4] <= p_wm;
+wire [3:0]  p_ry = p_y & p_hm;
+wire [3:0]  p_rm = p_rw[{p_ry, 2'b00} +: 4];
+reg  [63:0] p_q;
+(* ramstyle = "M10K" *) reg [63:0] p_ram [0:255];
 always @(posedge clk) begin
-    if (p_we) p_ram[p_wa] <= p_acc;
-    p_row <= p_ram[p_y & p_hm];
+    if (p_wr) p_ram[{p_wa, p_ws}] <= p_acc[63:0];
+    p_q <= p_ram[{p_ry, p_rn & p_rm}];
 end
 reg [9:0]  uc_addr;
 reg [15:0] uc_hi;
@@ -697,34 +709,48 @@ reg        o_f1;
 // FIFO the stream takes from / puts to
 wire [1:0] s_fi = (LCSPX != 0) ? csr[1:0] : 2'd0;
 wire [1:0] s_fo = (LCSPX != 0) ? csr[9:8] : {1'b0, o_f1};
-reg  [3:0] f_wpush;
 reg        e_pop_req;       // stream write: pop FIFO 0
 reg        e_put_req;       // stream read: put FIFO 0
 reg [31:0] e_put_d;
 
-reg [3:0] f_rwput, f_wput, f_wget, f_wcnt, f_wthr, f_hget, f_pop, f_eput;
-reg [FIFO_AW-1:0] wput_used [0:3];  // longwords queued after a put pointer write
-integer wi;
-reg [FIFO_AW-1:0] wget_used [0:3];  // longwords still queued after a get pointer write
-always @* for (wi = 0; wi < 4; wi = wi + 1) begin
-    wput_used[wi] = rw_d[FIFO_AW+1:2] - f_get[wi];
-    wget_used[wi] = f_put[wi] - rw_d[FIFO_AW+1:2];
-end
+// One FIFO's pointers move in a clock: host references (h_start), the second
+// window entry (w_p2), packet writes (dr_wr_pend) and the engine's pops and
+// puts (eside_ok) exclude each other.  fe_k is that FIFO; the pointer
+// arithmetic is shared.
+wire [1:0]  fe_hk = (wr & a_win) ? addr[23:22] : a_fi;
+wire [1:0]  fe_ek = w_p2 ? h_a[23:22] : dr_wr_pend ? rw_fi :
+                    dr_pop_req ? dr_pop_f : e_put_req ? s_fo : s_fi;
+wire [1:0]  fe_k  = h_start ? fe_hk : fe_ek;
+reg  [3:0]  f_nz, f_lt;
 integer fi;
-always @* begin
-    for (fi = 0; fi < 4; fi = fi + 1) begin
-        f_rwput[fi] = rw_t & rw_fset & (rw_fi == fi[1:0]) & (rw_rg[2:0] == 3'd0) & (f_cnt[fi] != 16'd0);
-        f_wput[fi]  = rw_t & rw_fset & (rw_fi == fi[1:0]) & (rw_rg[2:0] == 3'd1);
-        f_wget[fi]  = rw_t & rw_fset & (rw_fi == fi[1:0]) & (rw_rg[2:0] == 3'd2) & (fi == 1);
-        f_wcnt[fi]  = rw_t & rw_fset & (rw_fi == fi[1:0]) & (rw_rg[2:0] == 3'd3);
-        f_wthr[fi]  = rw_t & rw_fset & (rw_fi == fi[1:0]) & (rw_rg[2:0] == 3'd4);
-        f_hget[fi]  = h_rd0 & a_tbc & a_fset & (a_fi == fi[1:0]) & (a_rg[2:0] == 3'd0) & (f_cnt[fi] < FIFO_LEN);
-        f_pop[fi]   = eside_ok & (f_cnt[fi] < FIFO_LEN) &
-                      ((dr_pop_req & (dr_pop_f == fi[1:0])) | (e_pop_req & (fi[1:0] == s_fi)));
-        f_eput[fi]  = eside_ok & e_put_req & (fi[1:0] == s_fo) & (f_cnt[fi] != 16'd0);
-        f_wpush[fi] = (w_p1 & (addr[23:22] == fi[1:0])) | (w_p2 & (h_a[23:22] == fi[1:0]));
-    end
+always @* for (fi = 0; fi < 4; fi = fi + 1) begin
+    f_nz[fi] = f_cnt[fi] != 16'd0;
+    f_lt[fi] = f_cnt[fi] < FIFO_LEN;
 end
+wire        fe_rw    = rw_t & rw_fset;
+wire        ev_rwput = fe_rw & (rw_rg[2:0] == 3'd0) & f_nz[fe_k];
+wire        ev_wput  = fe_rw & (rw_rg[2:0] == 3'd1);
+wire        ev_wget  = fe_rw & (rw_rg[2:0] == 3'd2) & (fe_k == 2'd1);
+wire        ev_wcnt  = fe_rw & (rw_rg[2:0] == 3'd3);
+wire        ev_wthr  = fe_rw & (rw_rg[2:0] == 3'd4);
+wire        ev_hget  = h_rd0 & a_tbc & a_fset & (a_rg[2:0] == 3'd0) & f_lt[fe_k];
+wire        ev_pop   = eside_ok & (dr_pop_req | e_pop_req) & f_lt[fe_k];
+wire        ev_eput  = eside_ok & e_put_req & ~dr_pop_req & f_nz[fe_k];
+wire        fe_pinc  = ev_rwput | ev_eput | w_p1 | w_p2;
+wire        fe_ginc  = ev_hget | ev_pop;
+wire        f_pop_s  = ev_pop & (fe_k == s_fi);     // the stream's FIFO is popped
+
+wire [FIFO_AW-1:0] fe_put = f_put[fe_k];
+wire [FIFO_AW-1:0] fe_get = f_get[fe_k];
+wire [15:0]        fe_cnt = f_cnt[fe_k];
+wire [FIFO_AW-1:0] fe_ix  = rw_d[FIFO_AW+1:2];
+wire [FIFO_AW-1:0] wput_used = fe_ix - fe_get;      // longwords queued after a put pointer write
+wire [FIFO_AW-1:0] wget_used = fe_put - fe_ix;      // longwords still queued after a get pointer write
+// a get write frees what the host has read (FIFO 1 read data)
+wire [15:0] fe_cnt_n = ev_wget ? FIFO_LEN - {{(14-FIFO_AW){1'b0}}, wget_used, 2'b00} :
+                       ev_wcnt ? rw_d[15:0] :
+                       ev_wput ? FIFO_LEN - {{(14-FIFO_AW){1'b0}}, wput_used, 2'b00} :
+                       fe_pinc ? fe_cnt - 16'd4 : fe_cnt + 16'd4;
 
 always @(posedge clk) begin
     for (fi = 0; fi < 4; fi = fi + 1) begin
@@ -732,27 +758,20 @@ always @(posedge clk) begin
             f_put[fi] <= {FIFO_AW{1'b0}};
             f_get[fi] <= {FIFO_AW{1'b0}};
             f_cnt[fi] <= FIFO_LEN;
-        end else begin
-            if (f_wput[fi])                     f_put[fi] <= rw_d[FIFO_AW+1:2];
-            else if (f_rwput[fi] | f_eput[fi] | f_wpush[fi])  f_put[fi] <= f_put[fi] + 1'b1;
-            if (f_wcnt[fi])                     f_cnt[fi] <= rw_d[15:0];
-            else if (f_wput[fi])                f_cnt[fi] <= FIFO_LEN - {{(14-FIFO_AW){1'b0}}, wput_used[fi], 2'b00};
-            else if (f_rwput[fi] | f_eput[fi] | f_wpush[fi])  f_cnt[fi] <= f_cnt[fi] - 16'd4;
-            else if (f_hget[fi] | f_pop[fi])    f_cnt[fi] <= f_cnt[fi] + 16'd4;
-            if (f_hget[fi] | f_pop[fi])         f_get[fi] <= f_get[fi] + 1'b1;
-            // a get write frees what the host has read (FIFO 1 read data)
-            if (f_wget[fi]) begin
-                f_get[fi] <= rw_d[FIFO_AW+1:2];
-                f_cnt[fi] <= FIFO_LEN - {{(14-FIFO_AW){1'b0}}, wget_used[fi], 2'b00};
-            end
+        end else if (fe_k == fi[1:0]) begin
+            if (ev_wput)        f_put[fi] <= fe_ix;
+            else if (fe_pinc)   f_put[fi] <= fe_put + 1'b1;
+            if (ev_wget)        f_get[fi] <= fe_ix;
+            else if (fe_ginc)   f_get[fi] <= fe_get + 1'b1;
+            if (ev_wget | ev_wcnt | ev_wput | fe_pinc | fe_ginc) f_cnt[fi] <= fe_cnt_n;
         end
-        if (reset)            f_thr[fi] <= 16'd0;
-        else if (f_wthr[fi])  f_thr[fi] <= rw_d[15:0];
+        if (reset)                              f_thr[fi] <= 16'd0;
+        else if (ev_wthr & (fe_k == fi[1:0]))   f_thr[fi] <= rw_d[15:0];
     end
 end
 
 always @(posedge clk)
-    if (f_eput[1])                               f1_out <= 1'b1;
+    if (ev_eput & (fe_k == 2'd1))                             f1_out <= 1'b1;
     else if (f_clr[1] | (f_cnt[1] == FIFO_LEN))  f1_out <= 1'b0;
 
 // FIFO 1 count reads as the bytes queued while it holds read data: the X
@@ -764,51 +783,59 @@ always @(posedge clk)
     else if (~r_hold & (f_cnt[1] == FIFO_LEN))       f1_rd <= 1'b0;
 wire [15:0] f1_rcnt = f1_rd ? FIFO_LEN - f_cnt[1] : f_cnt[1];
 
-// FIFO storage: 0 and 1, with LCSPX also 2 and 3
+// FIFO storage: 0 and 1, with LCSPX also 2 and 3, in one memory.  One FIFO
+// is written and one is read in a clock: host references (h_start), the
+// second window entry (w_p2), packet writes (dr_wr_pend) and the engine's
+// pops and puts (eside_ok) exclude each other.
 wire        hf_w   = h_start & wr & a_fram;
-wire        hf_r   = h_rd0 & a_fram;
 wire [FIFO_AW-1:0] a_fidx = addr[FIFO_AW+1:2];
+localparam  NFW    = (LCSPX != 0) ? 2 : 1;
 
-reg  [FIFO_AW-1:0] fm_wa [0:3];
-reg  [FIFO_AW-1:0] fm_ra [0:3];
-reg  [31:0]        fm_wd [0:3];
-reg  [3:0]         fm_we;
 // host RAM writes keep their byte enables: the CPU's MOVC3 writes bytes
 // where its source longword crosses a page (X:BDAAF)
-reg  [3:0]         fm_be [0:3];
-integer fk;
-always @* for (fk = 0; fk < 4; fk = fk + 1) begin
-    fm_we[fk] = 1'b0; fm_wa[fk] = f_put[fk]; fm_wd[fk] = rw_d; fm_be[fk] = 4'hF;
-    if (hf_w & (a_fk == fk[1:0])) begin
-        fm_we[fk] = 1'b1; fm_wa[fk] = a_fidx; fm_wd[fk] = wdata; fm_be[fk] = be;
-    end else if (f_wpush[fk]) begin
-        fm_we[fk] = 1'b1; fm_wd[fk] = w_p2 ? h_wd : {8'h01, addr[23:2], 2'b00};
-    end else if (rw_fram & (d_hdr[16:15] == fk[1:0])) begin
-        fm_we[fk] = 1'b1; fm_wa[fk] = d_hdr[FIFO_AW+1:2];
+reg                fm_we, fm_wx;
+reg  [1:0]         fm_wk;
+reg  [FIFO_AW-1:0] fm_wi;
+reg  [31:0]        fm_wd;
+reg  [3:0]         fm_be;
+always @* begin
+    fm_we = 1'b1; fm_wk = rw_fi; fm_wx = 1'b0; fm_wi = a_fidx; fm_wd = rw_d; fm_be = 4'hF;
+    if (hf_w) begin
+        fm_wk = a_fk; fm_wx = 1'b1; fm_wd = wdata; fm_be = be;
+    end else if (w_p1) begin
+        fm_wk = addr[23:22]; fm_wd = {8'h01, addr[23:2], 2'b00};
+    end else if (w_p2) begin
+        fm_wk = h_a[23:22]; fm_wd = h_wd;
+    end else if (rw_fram) begin
+        fm_wk = d_hdr[16:15]; fm_wx = 1'b1; fm_wi = d_hdr[FIFO_AW+1:2];
     end
-    else if (f_rwput[fk])   fm_we[fk] = 1'b1;
-    else if (f_eput[fk])    begin fm_we[fk] = 1'b1; fm_wd[fk] = e_put_d; end
-    fm_ra[fk] = (hf_r & (a_fk == fk[1:0])) ? a_fidx : f_get[fk];
+    else if (ev_rwput)       ;
+    else if (ev_eput)        begin fm_wk = s_fo; fm_wd = e_put_d; end
+    else                     fm_we = 1'b0;
 end
+wire [FIFO_AW-1:0] fm_wa  = fm_wx ? fm_wi : f_put[fm_wk];
+wire               fm_wok = fm_we & ((LCSPX != 0) | ~fm_wk[1]);
+
+// read: the host's RAM word or get entry, else the entry the engine pops
+wire [1:0]         fm_ek  = dr_pop_req ? dr_pop_f : s_fi;
+wire [1:0]         fm_rk  = h_start ? (a_fram ? a_fk : a_fi) : fm_ek;
+wire [FIFO_AW-1:0] fm_ra  = h_start ? (a_fram ? a_fidx : f_get[a_fi]) : f_get[fm_ek];
+reg                fq_z;            // read of a FIFO without memory
+always @(posedge clk) fq_z <= (LCSPX == 0) & fm_rk[1];
 
 // one RAM per byte lane, so byte writes need no byte-enable inference
-wire [31:0] fq [0:3];
-genvar fb, fn;
-generate for (fn = 0; fn < 4; fn = fn + 1) begin : g_fifo
-    if (fn < 2 || LCSPX != 0) begin : g_on
-        for (fb = 0; fb < 4; fb = fb + 1) begin : g_lane
-            (* ramstyle = "M10K" *) reg [7:0] fm [0:FD-1];
-            reg [7:0] q;
-            always @(posedge clk) begin
-                if (fm_we[fn] & fm_be[fn][fb]) fm[fm_wa[fn]] <= fm_wd[fn][8*fb +: 8];
-                q <= fm[fm_ra[fn]];
-            end
-            assign fq[fn][8*fb +: 8] = q;
-        end
-    end else begin : g_off
-        assign fq[fn] = 32'd0;
+wire [31:0] fq_m;
+genvar fb;
+generate for (fb = 0; fb < 4; fb = fb + 1) begin : g_lane
+    (* ramstyle = "M10K" *) reg [7:0] fm [0:(FD << NFW)-1];
+    reg [7:0] q;
+    always @(posedge clk) begin
+        if (fm_wok & fm_be[fb]) fm[{fm_wk[NFW-1:0], fm_wa}] <= fm_wd[8*fb +: 8];
+        q <= fm[{fm_rk[NFW-1:0], fm_ra}];
     end
+    assign fq_m[8*fb +: 8] = q;
 end endgenerate
+wire [31:0] fq = fq_z ? 32'd0 : fq_m;
 
 // ======================================================================
 // FIFO packet reader: header (bits 21:20 target, 9:2 register) + data
@@ -851,14 +878,14 @@ always @(posedge clk) begin
         if (dr_wr_pend & ~h_start & ~w_p2) dr_wr_pend <= 1'b0;
         case (d_st)
             D_IDLE: if (dr_pop_req & eside_ok) begin d_f <= dr_pop_f; d_st <= D_HDR; end
-            D_HDR:  begin d_hdr <= fq[d_f]; d_st <= D_POP2; end
+            D_HDR:  begin d_hdr <= fq; d_st <= D_POP2; end
             D_POP2: if (d_cnt >= FIFO_LEN) begin
                         d_val <= 32'd0;
                         dr_wr_pend <= (d_hdr[21:20] != 2'd3);
                         d_st <= D_IDLE;
                     end else if (eside_ok) d_st <= D_DATA;
             D_DATA: begin
-                        d_val <= fq[d_f];
+                        d_val <= fq;
                         dr_wr_pend <= (d_hdr[21:20] != 2'd3);
                         d_st <= D_IDLE;
                     end
@@ -884,7 +911,8 @@ localparam [5:0] E_LATCH = 6'd1,  E_START = 6'd2,  E_ROW  = 6'd3,  E_ROW2 = 6'd4
                  E_CLB   = 6'd43, E_LCS0 = 6'd44, E_LCS1 = 6'd45, E_CLW0 = 6'd46,
                  E_CLW1  = 6'd47, E_CLW2 = 6'd48, E_CLW3 = 6'd49, E_CLW4 = 6'd50,
                  E_LCS2  = 6'd51, E_LCS3 = 6'd52, E_CBS0 = 6'd53, E_CBS1 = 6'd54,
-                 E_CBS2  = 6'd55, E_LGR  = 6'd56, E_LGD  = 6'd57, E_LGS = 6'd58;
+                 E_CBS2  = 6'd55, E_LGR  = 6'd56, E_LGD  = 6'd57, E_LGS = 6'd58,
+                 E_PLD   = 6'd59;
 
 localparam [2:0] OP_RECT = 3'd0, OP_SW = 3'd2, OP_SR = 3'd3, OP_LINE = 3'd4;
 localparam [1:0] CL_FILL = 2'd0, CL_COPY = 2'd1, CL_TRN = 2'd2, CL_OPQ = 2'd3;
@@ -941,6 +969,9 @@ reg         ov_ok, ov_pa;
 reg         ov_ld;
 reg  [1:0]  ov_tl;
 wire [31:0] ov_d = ov_ra[2] ? fb_dout[63:32] : fb_dout[31:0];
+// next longword; from the header its length on, back three for a D7 overlay
+wire [23:0] ov_inc = (ov_k == 3'd0) ? {6'd0, ov_d[31:16] - 16'd2, 2'b00} :
+                     (ov_k == 3'd2 && ov_pa) ? -24'sd12 : 24'd4;
 reg  [31:0] r_cmin, r_cmax;  // text clip {y, x}, signed: min .. max-1
 reg  [31:0] r_rcmin, r_rcmax;  // clip of the ROM entries
 reg         o_rcl;
@@ -1020,11 +1051,10 @@ reg  [24:0] o_mbase, o_mstep, o_mrow;
 reg  [7:0]  o_mpl, w_mn, m_ptr, msk_ra;
 reg  [2:0]  w_mt;
 reg  [21:0] w_mb0;
-reg  [63:0] m_prev, q_msk;
+reg  [7:0]  m_prev, q_msk;
 reg  [10:0] o_w;
 reg  [24:0] o_drow, o_srow;
 wire [8:0]  p_bi = {6'd0, o_srow[2:0]} + p_i;   // pattern load: byte in lb_src
-integer     pj;
 reg  [11:0] e_cnt;
 reg         e_stream_done;
 // Justification: trapezoid edges (16.16 position, carry state, slope, weight).
@@ -1081,7 +1111,8 @@ reg  [63:0] q_src, q_dst;
 reg         lb_we;
 reg  [7:0]  lb_wa;
 
-// streams and vectors: one-beat write-combining / read caches
+// streams and vectors: one beat, written into (stream write, vector) or
+// read from (stream read)
 reg  [16:0] s_x, s_y;
 reg  [24:0] s_row, s_pix;
 reg  [31:0] s_word;
@@ -1091,9 +1122,6 @@ reg         wc_v;
 reg  [21:0] wc_a;
 reg  [63:0] wc_d;
 reg  [7:0]  wc_be;
-reg         rc_v;
-reg  [21:0] rc_a;
-reg  [63:0] rc_d;
 reg         sr_fin;
 reg         done_pend;                      // op finished, done bit not yet raised
 wire        op_done;
@@ -1307,8 +1335,8 @@ always @(posedge clk) begin
     end
 end
 // X lines: inside the clip 0x3C0 .. 0x3C4-1; dash on, or double dash
-wire        l_in  = ~o_xl | (($signed(l_y) >= $signed(r_cmin[31:16])) & ($signed(l_y) < $signed(r_cmax[31:16])) &
-                             ($signed(l_x) >= $signed(r_cmin[15:0]))  & ($signed(l_x) < $signed(r_cmax[15:0])));
+wire        c_in;
+wire        l_in  = ~o_xl | c_in;
 wire        l_don = d_mask[l_ph];
 wire        l_vis = l_in & (~o_dsh | l_don | d_dbl);
 // vector pixel
@@ -1339,23 +1367,35 @@ always @(posedge clk) begin
 end
 
 // row geometry
-wire [24:0] g_aend = o_drow + {14'd0, o_w} - 25'd1;
-wire [24:0] g_send = o_srow + {14'd0, o_w} - 25'd1;
-wire [21:0] g_n    = g_aend[24:3] - o_drow[24:3] + 22'd1;
-wire [21:0] g_sn   = g_send[24:3] - o_srow[24:3] + 22'd1;
+// beats a chunk of o_w pixels covers: (offset in the first beat + o_w + 7) / 8;
+// bits 2:0 of the sum are those of the last pixel's address
+wire [11:0] g_al   = {9'd0, o_drow[2:0]} + {1'b0, o_w} + 12'd7;
+wire [11:0] g_sl   = {9'd0, o_srow[2:0]} + {1'b0, o_w} + 12'd7;
+wire [11:0] g_ml   = {9'd0, o_mrow[2:0]} + {1'b0, o_w} + 12'd7;
+wire [7:0]  g_n    = g_al[10:3];
+wire [7:0]  g_sn   = g_sl[10:3];
+wire [7:0]  g_mn   = g_ml[10:3];
 wire [3:0]  g_sh   = {1'b0, o_srow[2:0]} - {1'b0, o_drow[2:0]};
-wire [24:0] g_mend = o_mrow + {14'd0, o_w} - 25'd1;
-wire [21:0] g_mn   = g_mend[24:3] - o_mrow[24:3] + 22'd1;
 wire [3:0]  g_mh   = {1'b0, o_mrow[2:0]} - {1'b0, o_drow[2:0]};
 
 // write data: source funnel, stipple select, GX function, mask
 wire [127:0] fun_in  = {q_src, src_prev};
 wire [127:0] fun_out = fun_in >> {w_t, 3'b000};
 // pattern bytes for the beat: byte k is pattern column (p_rot + k) mod 16
-wire [255:0] p_dbl   = {p_row, p_row};
-wire [255:0] p_shw   = p_dbl >> {p_rot, 3'b000};
-wire [127:0] p_sh    = p_shw[127:0];
-wire [63:0]  s64     = o_pat ? p_sh[63:0] : fun_out[63:0];
+assign       p_rn    = p_rot ^ {(e_st == E_WR) & wr_go, 3'b000};
+wire [63:0]  s64     = o_pat ? p_q : fun_out[63:0];
+
+// pattern load.  p_acc shifts down a byte as a pixel enters; once the row's
+// W pixels are in, the byte W below the entry is fed back, so the row repeats.
+// Rows to 8 pixels use the low 8 bytes, 16 pixels all 16.  When the bytes
+// stored hold only this row, each further shift is the next rotation.
+wire [7:0]   p_tap   = p_wm[2] ? p_acc[7:0]   : p_wm[1] ? p_acc[39:32] :
+                       p_wm[0] ? p_acc[55:48] : p_acc[63:56];
+wire [7:0]   p_in    = (e_st == E_PLD) ? p_tap : q_src[{p_bi[2:0], 3'b000} +: 8];
+wire [127:0] p_nxt   = {p_in, p_acc[127:72], p_wm[3] ? p_acc[71:64] : p_in, p_acc[63:8]};
+assign       p_wr    = (e_st == E_PLD) & (p_wm[3] ? p_k[4] : p_k[3]);
+assign       p_ws    = {p_wm[3] & p_k[3], p_k[2:0]};
+wire         p_last  = p_wm[3] ? &p_k : (p_k[3:0] == {1'b1, p_wm[2:0]});
 wire [63:0]  fg64    = {2{o_fg}};
 wire [63:0]  bg64    = {2{o_bg}};
 wire [63:0]  m364    = {2{o_m3}};
@@ -1379,23 +1419,32 @@ wire [7:0]   wr_be   = ((wr_k == 8'd0) ? w_lobe : 8'hFF) & ((wr_rem == 8'd1) ? w
 wire [3:0]   wr_np   = {3'd0, wr_be[0]} + {3'd0, wr_be[1]} + {3'd0, wr_be[2]} + {3'd0, wr_be[3]} +
                        {3'd0, wr_be[4]} + {3'd0, wr_be[5]} + {3'd0, wr_be[6]} + {3'd0, wr_be[7]};
 wire signed [19:0] PX_COST = 20'sd1250;
-// mask bytes aligned to the beat, as the source
-wire [127:0] m_fun   = {q_msk, m_prev} >> {w_mt, 3'b000};
-reg  [7:0]   m_hit;
-integer      mi;
-always @* for (mi = 0; mi < 8; mi = mi + 1) m_hit[mi] = |(m_fun[mi*8 +: 8] & o_mpl);
+// cost of the beat's pixels: wr_np * 1250
+reg  [13:0]  wr_cost;
+always @* case (wr_np)
+    4'd0:    wr_cost = 14'd0;
+    4'd1:    wr_cost = 14'd1250;
+    4'd2:    wr_cost = 14'd2500;
+    4'd3:    wr_cost = 14'd3750;
+    4'd4:    wr_cost = 14'd5000;
+    4'd5:    wr_cost = 14'd6250;
+    4'd6:    wr_cost = 14'd7500;
+    4'd7:    wr_cost = 14'd8750;
+    default: wr_cost = 14'd10000;
+endcase
+// mask bits aligned to the beat, as the source
+wire [15:0]  m_fun   = {q_msk, m_prev} >> w_mt;
+wire [7:0]   m_hit   = m_fun[7:0];
 wire [7:0]   rect_be = wr_be & {2{k_nz}} & ((o_cls == CL_TRN) ? st_hit : 8'hFF) & (o_msk ? m_hit : 8'hFF);
 
 // stream stepping
 wire [16:0] s_x1    = s_x + 17'd1;
 wire        s_wrap  = s_x1 > {1'b0, o_xe16};
 wire [24:0] s_row1  = s_row + st_dp + (cb_v ? cb_pd : 25'd0);
-wire [7:0]  sr_byte = rc_d[{s_pix[2:0], 3'b000} +: 8] & o_rm;
+wire [7:0]  sr_byte = wc_d[{s_pix[2:0], 3'b000} +: 8] & o_rm;
 // upload pixel: a byte, or bit 0 (leftmost pixel first) as all ones
 wire [15:0] g_px    = o_tx + s_x[15:0];
 wire [15:0] g_py    = o_ty + s_y[15:0];
-wire        g_in    = $signed(g_px) >= $signed(r_cmin[15:0])  && $signed(g_px) < $signed(r_cmax[15:0]) &&
-                      $signed(g_py) >= $signed(r_cmin[31:16]) && $signed(g_py) < $signed(r_cmax[31:16]);
 // clip list: the pixel (line or glyph) inside box cb, or inside the box read
 function in_box(input [63:0] bx, input [15:0] x, input [15:0] y);
     in_box = ($signed(x) >= $signed(bx[15:0]))  & ($signed(x) < $signed(bx[47:32])) &
@@ -1403,12 +1452,30 @@ function in_box(input [63:0] bx, input [15:0] x, input [15:0] y);
 endfunction
 wire [15:0] cs_x    = o_gly ? g_px : l_x;
 wire [15:0] cs_y    = o_gly ? g_py : l_y;
+// the pixel of a line or a glyph inside the clip: one op draws only one kind
+assign      c_in    = $signed(cs_x) >= $signed(r_cmin[15:0])  && $signed(cs_x) < $signed(r_cmax[15:0]) &&
+                      $signed(cs_y) >= $signed(r_cmin[31:16]) && $signed(cs_y) < $signed(r_cmax[31:16]);
+wire        g_in    = c_in;
 wire        cb_hit  = cb_v & in_box(cb[63:0], cs_x, cs_y);
-wire        cq_hit  = in_box(cl_q[63:0], cs_x, cs_y);
 wire [15:0] cq_y    = (e_st == E_CLB) ? o_cy : cs_y;
+// box read against the row (E_CLB) or the pixel
+wire        cq_ge1  = $signed(cq_y) >= $signed(cl_q[31:16]);
+wire        cq_lt2  = $signed(cq_y) <  $signed(cl_q[63:48]);
+wire        cq_hit  = ($signed(cs_x) >= $signed(cl_q[15:0])) & ($signed(cs_x) < $signed(cl_q[47:32])) &
+                      cq_ge1 & cq_lt2;
 always @(posedge clk) c_m <= $signed(cq_y) * $signed(cl_q[79:64]);   // expect: 1 DSP
 wire [24:0] cb_pd   = {{9{cb[79]}}, cb[79:64]};
 wire [24:0] cb_yd   = l_neg ? 25'd0 - cb_pd : cb_pd;
+// a box's offset leaves the addresses (E_LCS1) or enters them
+wire        c_sub   = (e_st == E_LCS1);
+wire [24:0] c_adj   = c_sub ? ~c_off : c_off;
+wire [24:0] c_lpa   = l_pa  + c_adj + {24'd0, c_sub};
+wire [24:0] c_spix  = s_pix + c_adj + {24'd0, c_sub};
+wire [24:0] c_srow  = s_row + c_adj + {24'd0, c_sub};
+// the offset steps by a row: a line's, else a stream's
+wire [24:0] c_step  = c_off + ((e_st == E_LPIX) ? cb_yd : cb_pd);
+// offset of the row in the box read (E_CLIP3) or the box held
+wire [24:0] c_boxo  = ((e_st == E_CLIP3) ? cl_q[104:80] : cb[104:80]) + c_m[24:0];
 // ImageText background: the replay draws only rows r9A high .. low-1, the
 // font's ascent / descent box as the chunk end sets it (X:C35A3-C3663)
 wire        g_rin   = ($signed(g_py) >= $signed(rp_top)) & ($signed(g_py) < $signed(rp_bot));
@@ -1467,9 +1534,13 @@ always @(posedge clk) begin
     if (lb_we & rd_dst) lb_dst[lb_wa] <= fb_dout;
     q_dst <= lb_dst[dst_ra];
 end
-(* ramstyle = "M10K" *) reg [63:0] lb_msk [0:255];
+// mask row: the mask's plane is picked as the row is read, a bit per pixel
+reg  [7:0]  lb_mb;
+integer     mi;
+always @* for (mi = 0; mi < 8; mi = mi + 1) lb_mb[mi] = |(fb_dout[mi*8 +: 8] & o_mpl);
+(* ramstyle = "M10K" *) reg [7:0] lb_msk [0:255];
 always @(posedge clk) begin
-    if (lb_we & rd_msk) lb_msk[lb_wa] <= fb_dout;
+    if (lb_we & rd_msk) lb_msk[lb_wa] <= lb_mb;
     q_msk <= lb_msk[msk_ra];
 end
 always @* begin
@@ -1533,7 +1604,7 @@ end
 // Engine sequencer
 always @(posedge clk) begin
     if (reset) begin
-        e_st <= E_IDLE; e_ret <= E_IDLE; mpc_go <= 1'b0; sw81_go <= 1'b0; x_go <= 1'b0; x_run <= 1'b0; p_ld <= 1'b0; p_we <= 1'b0; o_drain <= 1'b0;
+        e_st <= E_IDLE; e_ret <= E_IDLE; mpc_go <= 1'b0; sw81_go <= 1'b0; x_go <= 1'b0; x_run <= 1'b0; p_ld <= 1'b0; o_drain <= 1'b0;
         x_lin <= 1'b0; o_xl <= 1'b0; o_dsh <= 1'b0; l_phr <= 1'b0; l_ph <= 5'd0;
         dr_left <= 32'd0; o_up <= 1'b0; o_bit <= 1'b0; rd1_go <= 1'b0; o_f1 <= 1'b0;
         lg_pend <= 1'b0; iw_req <= 1'b0;
@@ -1542,7 +1613,7 @@ always @(posedge clk) begin
         cpu_done <= 1'b0; cpu_rd <= 32'd0; pc_deb <= 20'sd0;
         e_cnt <= 12'd0; e_stream_done <= 1'b0; done_pend <= 1'b0;
         o_op <= OP_RECT;
-        wc_v <= 1'b0; wc_be <= 8'd0; rc_v <= 1'b0; s_abort <= 1'b0;
+        wc_v <= 1'b0; wc_be <= 8'd0; s_abort <= 1'b0;
         dbg_unk_mpc <= 1'b0; dbg_mpc <= 16'd0;
         cl_go <= 1'b0; cl_ld <= 1'b0; cl_n <= 10'd0; cl_we <= 1'b0; cb_v <= 1'b0;
         cl_y1s <= 1'b0; cl_y2s <= 1'b0;
@@ -1552,7 +1623,6 @@ always @(posedge clk) begin
         dbg_unk_mpc <= 1'b0;
         gl_we       <= 1'b0;
         ov_we       <= 1'b0;
-        p_we        <= 1'b0;
         pc_deb      <= 20'sd0;
         cl_we       <= 1'b0;
         if (e_cnt != DONE_MIN) e_cnt <= e_cnt + 12'd1;
@@ -1821,6 +1891,7 @@ always @(posedge clk) begin
                 p_pl  <= r_src[26:24];
                 p_n   <= (r_xe[31:16] > 16'd256) ? 9'd256 : r_xe[24:16];
                 p_i   <= 9'd0;
+                p_k   <= 5'd0;
                 o_srow <= {1'b0, r_src[23:0]};
                 o_w   <= (r_xe[31:16] > 16'd256) ? 11'd256 : {2'd0, r_xe[24:16]};
                 o_need <= 1'b0;
@@ -1854,7 +1925,7 @@ always @(posedge clk) begin
             s_pix <= o_dp;
             s_n   <= 6'd0;
             s_word <= 32'd0;
-            wc_v  <= 1'b0; wc_be <= 8'd0; rc_v <= 1'b0; sr_fin <= 1'b0;
+            wc_v  <= 1'b0; wc_be <= 8'd0; sr_fin <= 1'b0;
             c_off <= 25'd0;  cb_v <= 1'b0;
             case (o_op)
                 OP_SW:   e_st <= E_SW;
@@ -1906,7 +1977,7 @@ always @(posedge clk) begin
             e_st <= o_cl ? E_CLB : E_CLIP3;
         end
         // clip list: the row span against box cl_i, or the row is done
-        E_CLB: if (cl_i == cl_n || (cl_y1s && $signed(cl_q[31:16]) > $signed(o_cy))) begin
+        E_CLB: if (cl_i == cl_n || (cl_y1s && !cq_ge1)) begin
             o_rbase <= o_rbase + o_dstep;
             o_sbase <= s_nrow;  o_py <= o_py + 4'd1;
             o_mbase <= o_mbase + o_mstep;
@@ -1919,12 +1990,12 @@ always @(posedge clk) begin
         end else begin
             c_l2 <= ($signed(c_lo) > $signed({{2{cl_q[15]}}, cl_q[15:0]})) ? c_lo : {{2{cl_q[15]}}, cl_q[15:0]};
             c_h2 <= ($signed(c_hi) < $signed({{2{cl_q[47]}}, cl_q[47:32]})) ? c_hi : {{2{cl_q[47]}}, cl_q[47:32]};
-            c_y2 <= c_iny & ($signed(o_cy) >= $signed(cl_q[31:16])) & ($signed(o_cy) < $signed(cl_q[63:48]));
+            c_y2 <= c_iny & cq_ge1 & cq_lt2;
             cl_i <= cl_i + 10'd1;
             e_st <= E_CLIP3;
         end
         E_CLIP3: begin
-            if (o_cl) c_off <= cl_q[104:80] + c_m[24:0];
+            if (o_cl) c_off <= c_boxo;
             if (!c_y2 || $signed(c_h2) <= $signed(c_l2))
                 o_rw <= 16'd0;
             else begin
@@ -1953,7 +2024,7 @@ always @(posedge clk) begin
             end else begin
                 o_w    <= rw_cw;
                 o_drow <= o_rbase + rw_cx25 + c_off;
-                o_srow <= o_wrap ? o_sbase + {21'd0, rw_pc} : o_sbase + rw_cx25;
+                o_srow <= o_sbase + (o_wrap ? {21'd0, rw_pc} : rw_cx25);
                 o_mrow <= o_mbase + rw_cx25;
                 p_xi   <= p_px + rw_cx[3:0];
                 e_st   <= E_ROW2;
@@ -1961,25 +2032,25 @@ always @(posedge clk) begin
         end
 
         E_ROW2: begin
-            w_n    <= g_n[7:0];
+            w_n    <= g_n;
             w_do   <= o_drow[2:0];
             w_so   <= o_srow[2:0];
             w_t    <= g_sh[2:0];
             w_neg  <= g_sh[3];
             w_lobe <= 8'hFF << o_drow[2:0];
-            w_hibe <= 8'hFF >> (3'd7 - g_aend[2:0]);
+            w_hibe <= 8'hFF >> (3'd7 - g_al[2:0]);
             w_b0   <= o_drow[24:3];
             p_rot  <= p_xi - {1'b0, o_drow[2:0]};
             w_mt   <= g_mh[2:0];
             w_mneg <= g_mh[3];
             w_mb0  <= o_mrow[24:3];
-            w_mn   <= g_mn[7:0];
+            w_mn   <= g_mn;
             rd_msk <= 1'b0;
             if (o_cls != CL_FILL && !o_pat) begin
-                rd_ba <= o_srow[24:3]; rd_rem <= g_sn[7:0]; rd_widx <= 8'd1; rd_dst <= 1'b0;
+                rd_ba <= o_srow[24:3]; rd_rem <= g_sn; rd_widx <= 8'd1; rd_dst <= 1'b0;
                 e_st  <= E_RCMD;
             end else if (o_need) begin
-                rd_ba <= o_drow[24:3]; rd_rem <= g_n[7:0];  rd_widx <= 8'd0; rd_dst <= 1'b1;
+                rd_ba <= o_drow[24:3]; rd_rem <= g_n;       rd_widx <= 8'd0; rd_dst <= 1'b1;
                 e_st  <= E_RCMD;
             end else
                 e_st  <= E_WP0;
@@ -2019,7 +2090,7 @@ always @(posedge clk) begin
 
         // ---------------- pattern load: walk the bytes read into lb_src
         E_PL0: begin
-            rd_ba <= o_srow[24:3]; rd_rem <= g_sn[7:0]; rd_widx <= 8'd1; rd_dst <= 1'b0; rd_msk <= 1'b0;
+            rd_ba <= o_srow[24:3]; rd_rem <= g_sn; rd_widx <= 8'd1; rd_dst <= 1'b0; rd_msk <= 1'b0;
             e_st  <= E_RCMD;
         end
         E_PLA: begin
@@ -2028,15 +2099,22 @@ always @(posedge clk) begin
         end
         E_PLB: e_st <= E_PLC;
         E_PLC: begin
-            for (pj = 0; pj < 16; pj = pj + 1)
-                if ((pj[3:0] & p_wm) == (p_i[3:0] & p_wm)) p_acc[pj*8 +: 8] <= q_src[{p_bi[2:0], 3'b000} +: 8];
-            if ((p_i[3:0] & p_wm) == p_wm) begin
-                p_we <= 1'b1;
-                p_wa <= p_wm[3] ? p_i[7:4] : p_wm[2] ? p_i[6:3] : p_wm[1] ? p_i[5:2] : p_wm[0] ? p_i[4:1] : p_i[3:0];
+            p_acc <= p_nxt;
+            p_k   <= p_k + 5'd1;
+            p_wa  <= p_wm[3] ? p_i[7:4] : p_wm[2] ? p_i[6:3] : p_wm[1] ? p_i[5:2] : p_wm[0] ? p_i[4:1] : p_i[3:0];
+            p_i   <= p_i + 9'd1;
+            if ((p_i[3:0] & p_wm) == p_wm) e_st <= E_PLD;
+            else if (p_i + 9'd1 == p_n) begin p_ld <= 1'b0; e_st <= E_DONE; end
+            else if (p_bi[2:0] == 3'd7) e_st <= E_PLA;  // else the next pixel is in the beat read
+        end
+        // store the row's rotations
+        E_PLD: begin
+            p_acc <= p_nxt;
+            p_k   <= p_last ? 5'd0 : p_k + 5'd1;
+            if (p_last) begin
+                if (p_i == p_n) begin p_ld <= 1'b0; e_st <= E_DONE; end
+                else e_st <= (p_bi[2:0] == 3'd0) ? E_PLA : E_PLC;
             end
-            p_i  <= p_i + 9'd1;
-            if (p_i + 9'd1 == p_n) begin p_ld <= 1'b0; e_st <= E_DONE; end
-            else e_st <= E_PLA;
         end
 
         E_WP0: begin
@@ -2058,8 +2136,7 @@ always @(posedge clk) begin
         end
 
         E_WR: if (wr_go) begin
-            pc_deb   <= {6'd0, wr_np, 10'd0} + {9'd0, wr_np, 7'd0} + {10'd0, wr_np, 6'd0} +
-                        {11'd0, wr_np, 5'd0} + {15'd0, wr_np, 1'b0};   // wr_np * 1250
+            pc_deb   <= {6'd0, wr_cost};
             p_rot    <= p_rot + 4'd8;
             src_ptr  <= src_ptr + 8'd1;
             dst_ptr  <= dst_ptr + 8'd1;
@@ -2180,15 +2257,14 @@ always @(posedge clk) begin
                     l_draw <= 1'b1;
                     cl_miss <= 1'b0;
                     // keep c_off = box offset at the new y
-                    if (cb_v && (l_xch || !l_err[19])) c_off <= c_off + cb_yd;
+                    if (cb_v && (l_xch || !l_err[19])) c_off <= c_step;
+                    // major step, with the minor one when the error says so
+                    l_err <= l_err + (l_err[19] ? l_inc : l_dec);
+                    l_pa  <= l_pa + l_majd + (l_err[19] ? 25'd0 : l_mind);
                     if (l_err[19]) begin
-                        l_err <= l_err + l_inc;
-                        l_pa  <= l_pa + l_majd;
                         if (l_xch) l_y <= l_neg ? l_y - 16'd1 : l_y + 16'd1;
                         else       l_x <= l_sx  ? l_x - 16'd1 : l_x + 16'd1;
                     end else begin
-                        l_err <= l_err + l_dec;
-                        l_pa  <= l_pa + l_majd + l_mind;
                         l_y   <= l_neg ? l_y - 16'd1 : l_y + 16'd1;
                         l_x   <= l_sx  ? l_x - 16'd1 : l_x + 16'd1;
                     end
@@ -2216,7 +2292,7 @@ always @(posedge clk) begin
 
         // ---------------- direct framebuffer access
         E_CPU: if (fb_free) begin
-            rc_v <= 1'b0;
+            if (e_ret == E_SR || e_ret == E_SRP) wc_v <= 1'b0;  // a beat read for a stream is read again
             if (h_wr && wm_all) begin cpu_done <= 1'b1; e_st <= e_ret; end
             else e_st <= E_CPUD;
         end
@@ -2251,7 +2327,7 @@ always @(posedge clk) begin
                 else e_st <= E_GRD;
             end else if (o_up && s_n == 6'd0) begin
                 if (dr_left == 32'd0) e_stream_done <= 1'b1;
-                else if (f_pop[s_fi]) begin
+                else if (f_pop_s) begin
                     dr_left <= dr_left - 32'd1;
                     e_st    <= E_SWP;
                 end
@@ -2277,7 +2353,7 @@ always @(posedge clk) begin
                     s_word <= o_bit ? {1'b0, s_word[31:1]} : {8'd0, s_word[31:8]};
                     s_n    <= s_n - 6'd1;
                     if (s_wrap) begin
-                        if (cb_v) c_off <= c_off + cb_pd;
+                        if (cb_v) c_off <= c_step;
                         s_x   <= {1'b0, o_xs};
                         s_y   <= s_y + 17'd1;
                         s_row <= s_row1;
@@ -2291,12 +2367,12 @@ always @(posedge clk) begin
             end else if (o_drain) begin
                 s_n <= 6'd0;
                 if (s_n == 6'd0 && dr_left == 32'd0) e_stream_done <= 1'b1;
-                else if (s_n == 6'd0 && f_pop[s_fi]) begin
+                else if (s_n == 6'd0 && f_pop_s) begin
                     dr_left <= dr_left - 32'd1;
                     e_st    <= E_SWP;
                 end
             end else if (s_n == 6'd0) begin
-                if (f_pop[s_fi]) e_st <= E_SWP;
+                if (f_pop_s) e_st <= E_SWP;
             end else if (wc_v && wc_a != s_pix[24:3]) begin
                 e_ret <= E_SW; e_st <= E_SWF;
             end else if (!pace) begin
@@ -2339,11 +2415,10 @@ always @(posedge clk) begin
 
         E_ORDD: if (fb_dout_ready) begin
             ov_k  <= ov_k + 3'd1;
-            ov_ra <= ov_ra + 24'd4;
+            ov_ra <= ov_ra + ov_inc;
             e_st  <= E_ORD;
             case (ov_k)
                 3'd0: begin
-                    ov_ra <= ov_ra + {6'd0, ov_d[31:16] - 16'd2, 2'b00};
                     ov_pa <= ov_d[31:16] >= 16'd5;
                     if (!ov_d[16] || ov_d[31:16] < 16'd3) begin
                         ov_we <= 1'b1;  ov_wa <= ov_base;  ov_wd <= 5'd0;
@@ -2354,8 +2429,7 @@ always @(posedge clk) begin
                     ov_ok <= (ov_d[15:0] & 16'hF7FF) == 16'hC3ED;
                     ov_pa <= ov_pa & (ov_d[15:0] == 16'hC965);
                 end
-                3'd2: if (ov_pa) ov_ra <= ov_ra - 24'd12;
-                    else begin
+                3'd2: if (!ov_pa) begin
                         ov_we <= 1'b1;  ov_wa <= ov_base;  ov_wd <= {ov_ok, ov_d[3:0]};
                         e_st  <= E_DONE;
                     end
@@ -2387,13 +2461,13 @@ always @(posedge clk) begin
 
         // clip list lookup of the pixel cs_x, cs_y: box cl_i read in E_LCS0
         E_LCS0: e_st <= E_LCS1;
-        E_LCS1: if (cl_i == cl_n || (cl_y1s && $signed(cl_q[31:16]) > $signed(cs_y))) begin
+        E_LCS1: if (cl_i == cl_n || (cl_y1s && !cq_ge1)) begin
             cl_miss <= 1'b1;
             e_st    <= e_ret;
         end else if (cq_hit) begin
             // move the addresses from the old box's offset to the new one's
             cb   <= cl_q;  cb_v <= 1'b1;  c_off <= 25'd0;
-            l_pa <= l_pa - c_off;  s_pix <= s_pix - c_off;  s_row <= s_row - c_off;
+            l_pa <= c_lpa;  s_pix <= c_spix;  s_row <= c_srow;
             e_st <= E_LCS2;
         end else begin
             cl_i <= cl_i + 10'd1;
@@ -2401,13 +2475,13 @@ always @(posedge clk) begin
         end
 
         E_LCS2: begin
-            c_off  <= cb[104:80] + c_m[24:0];
+            c_off  <= c_boxo;
             l_majd <= l_xch ? l_pv + cb_yd : l_px;
             l_mind <= l_xch ? l_px : l_pv + cb_yd;
             e_st   <= E_LCS3;
         end
         E_LCS3: begin
-            l_pa  <= l_pa + c_off;  s_pix <= s_pix + c_off;  s_row <= s_row + c_off;
+            l_pa  <= c_lpa;  s_pix <= c_spix;  s_row <= c_srow;
             e_st  <= e_ret;
         end
 
@@ -2444,7 +2518,7 @@ always @(posedge clk) begin
         end
 
         E_SWP: begin
-            s_word <= fq[s_fi];
+            s_word <= fq;
             s_n    <= (o_up & o_bit) ? 6'd32 : 6'd4;
             e_st   <= E_SW;
         end
@@ -2473,7 +2547,7 @@ always @(posedge clk) begin
             end else if (s_y > {1'b0, o_ye16}) begin
                 if (s_n != 6'd0) begin sr_fin <= 1'b1; e_st <= E_SRP; end
                 else begin e_stream_done <= 1'b1; e_st <= E_DONE; end
-            end else if (!rc_v || rc_a != s_pix[24:3])
+            end else if (!wc_v || wc_a != s_pix[24:3])
                 e_st <= E_SRR;
             else if (!pace) begin
                 pc_deb <= PX_COST;
@@ -2487,21 +2561,21 @@ always @(posedge clk) begin
         E_SRR: if (!fb_busy) e_st <= E_SRD;
 
         E_SRD: if (fb_dout_ready) begin
-            rc_v <= 1'b1;
-            rc_a <= s_pix[24:3];
-            rc_d <= fb_dout;
+            wc_v <= 1'b1;
+            wc_a <= s_pix[24:3];
+            wc_d <= fb_dout;
             e_st <= E_SR;
         end
 
         E_SRP: begin
             if (s_abort)
                 e_st <= E_IDLE;
-            else if (f_eput[s_fo]) begin
+            else if (ev_eput) begin
                 s_word <= 32'd0;
                 s_n    <= 6'd0;
                 if (sr_fin) begin e_stream_done <= 1'b1; e_st <= E_DONE; end
                 else e_st <= E_SR;
-            end else if (cpu_req && !cpu_done) begin    // FIFO full: the put is not taken
+            end else if (cpu_req && !cpu_done) begin    // the FIFO is full
                 e_ret <= E_SRP; e_st <= E_CPU;
             end
         end
@@ -2676,7 +2750,7 @@ always @* begin
             if (h_a[9:2] == 8'h48) rd_mux = {29'd0, h_ltrr};
             if ((h_a[9:8] == 2'd0) && (h_a[7:5] >= 3'd2) && (h_a[7:5] <= 3'd5)) begin
                 case (h_a[4:2])
-                    3'd0: rd_mux = h_getok ? fq[h_a[6:5] ^ 2'b10] : 32'd0;
+                    3'd0: rd_mux = h_getok ? fq : 32'd0;
                     3'd1: rd_mux = {{(30-FIFO_AW){1'b0}}, f_put[h_a[6:5] ^ 2'b10], 2'b00};
                     3'd2: rd_mux = {{(30-FIFO_AW){1'b0}}, f_get[h_a[6:5] ^ 2'b10], 2'b00};
                     3'd3: rd_mux = {16'd0, (h_a[6:5] == 2'b11) ? f1_rcnt : f_cnt[h_a[6:5] ^ 2'b10]};
@@ -2701,7 +2775,7 @@ always @* begin
                 default: rd_mux = {f_cnt[0], 2'd0, f_get[0], 2'd0};
             endcase
         end
-        HC_FRAM: rd_mux = fq[h_a[16:15]];
+        HC_FRAM: rd_mux = fq;
         HC_ROM:  rd_mux = 32'hC000_0202;
         HC_DBG: case (h_a[3:2])
             2'd0: rd_mux = {30'd0, unk_reg_s, unk_mpc_s};
@@ -2728,7 +2802,7 @@ always @(posedge clk) begin
             h_a     <= addr;
             h_be    <= be;
             h_wd    <= wdata;
-            h_getok <= |f_hget;
+            h_getok <= ev_hget;
             h_dg    <= {a_dgb, a_dg & (addr[15:12] == 4'hA), a_dgl};
             h_ltrr  <= ltrr;
             if (!wr && a_tbc && a_rg == 8'h48) ltrr <= (ltrr == 3'd4) ? 3'd0 : ltrr + 3'd1;
