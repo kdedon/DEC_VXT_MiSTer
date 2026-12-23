@@ -273,6 +273,11 @@
 //     pixels, first pixel in bit 0: <9:8> the Bt459 port, <7:0> the data.
 //   * Streams 0x201F / 0x201E wait for the stream command and use the FIFO
 //     the CMD input / output select names.
+//   * A packet for CMD with bit 30 or 31 does what the VXT's 0x39200004
+//     does. Streams 0x001F, 0x0053, 0x239C, 0x23A2 have no other start: an
+//     engine waiting for it would leave the packet in the FIFO.
+//   * A packet's page is bits 15:12 of its first entry: the X operations'
+//     wide-decode pages are written that way too.
 //
 // One clock, synchronous active-high reset.
 `default_nettype none
@@ -424,16 +429,19 @@ wire        w_p1    = h_start & wr & a_win & (f_cnt[addr[23:22]] >= 16'd8);
 reg         w_p2;
 always @(posedge clk) w_p2 <= ~reset & w_p1;
 wire        rw_en   = host_rw | (dr_wr_pend & ~h_start & ~w_p2);
-// 0x39200004 written by the host: bit 30 starts a FIFO 0 stream (drained)
-wire        s_w4    = host_rw & a_scn & (addr[23:12] == 12'h200) & (a_rg == 8'h01);
-wire        s_trig  = s_w4 & wdata[30];
+// 0x39200004 written by the host, with LCSPX a packet for TBC CMD: bit 30
+// starts a FIFO 0 stream (drained)
+wire        s_w4    = (LCSPX != 0) ? dr_wr_pend & ~h_start & ~w_p2 & rw_tbc & (rw_rg == 8'h01)
+                                   : host_rw & a_scn & (addr[23:12] == 12'h200) & (a_rg == 8'h01);
+wire [1:0]  s_w4d   = (LCSPX != 0) ? d_val[31:30] : wdata[31:30];
+wire        s_trig  = s_w4 & s_w4d[0];
 // bit 31 (after MPC 0x214D): read the rectangle at 0x330 / 0x300 into FIFO 1
-wire        s_rtrig = s_w4 & wdata[31] & ~wdata[30];
+wire        s_rtrig = s_w4 & s_w4d[1] & ~s_w4d[0];
 // packet for the FIFO memory
 wire        d_fram  = (LCSPX != 0) & d_hdr[21] & (d_hdr[19:17] == 3'b001);
 wire        rw_fram = rw_en & ~host_rw & d_fram;
 wire        rw_tbc  = host_rw ? a_tbc : d_hdr[21] & ((LCSPX == 0) | (d_hdr[19:16] == 4'd0));
-wire [3:0]  rw_pg   = host_rw ? a_pg : 4'd2;
+wire [3:0]  rw_pg   = host_rw ? a_pg : (LCSPX != 0) ? d_hdr[15:12] : 4'd2;
 wire [7:0]  rw_rg   = host_rw ? a_rg : d_hdr[9:2];
 wire [31:0] h_old   = a_tbc ? tbc_q : scn_q;
 wire [31:0] h_wdm   = {be[3] ? wdata[31:24] : h_old[31:24], be[2] ? wdata[23:16] : h_old[23:16],
@@ -450,10 +458,14 @@ wire        rw_t    = rw_en & rw_tbc;
 wire        rw_fset = (rw_rg[7:6] == 2'd0) & (rw_rg[5:3] >= 3'd2) & (rw_rg[5:3] <= 3'd5);
 wire [1:0]  rw_fi   = rw_rg[4:3] ^ 2'b10;
 // X server operations (see header): wide-decode pages D and E
-wire        x_wide  = host_rw & a_scn & ~a_tbc & ((a_pg == 4'hD) | (a_pg == 4'hE));
-wire [9:0]  x_off   = addr[11:2];
-wire        g_w     = host_rw & a_scn & ~a_tbc & (a_pg == 4'hC) & (x_off == 10'h39C);   // 0xCE70
-wire        g_eb    = host_rw & a_scn & ~a_tbc & (a_pg == 4'hC) & (x_off == 10'h3AC);   // 0xCEB0
+// with LCSPX they come as packets too
+wire        x_pkt   = (LCSPX != 0) & ~host_rw;
+wire        x_w     = (LCSPX != 0) ? rw_scn : host_rw & a_scn & ~a_tbc;
+wire [9:0]  x_off   = x_pkt ? d_hdr[11:2] : addr[11:2];
+wire [31:0] x_d     = x_pkt ? d_val : wdata;
+wire        x_wide  = x_w & ((rw_pg == 4'hD) | (rw_pg == 4'hE));
+wire        g_w     = x_w & (rw_pg == 4'hC) & (x_off == 10'h39C);   // 0xCE70
+wire        g_eb    = x_w & (rw_pg == 4'hC) & (x_off == 10'h3AC);   // 0xCEB0
 
 // ======================================================================
 // Scanproc registers
@@ -479,7 +491,7 @@ reg [21:0] r_cl;
 reg        cl_go;
 wire       cl_mode = r_9d[31:16] == 16'h005F;
 wire [15:0] mpc_d  = (rw_d[15:0] == 16'h0050 && r_9e[15:0] != 16'd0) ? r_9e[15:0] : rw_d[15:0];
-wire       cl_w    = host_rw & a_scn & ~a_tbc & (a_pg == 4'h4) & (x_off == 10'h003);
+wire       cl_w    = x_w & (rw_pg == 4'h4) & (x_off == 10'h003);
 // X server triangles (MPC 0x239D): third edge {slope} and {y end, weight};
 // GX as it was at MPC 0x639C (the triangle overwrites 0x2270)
 reg [31:0] r_9b;
@@ -847,7 +859,7 @@ reg  [1:0] d_f;
 localparam [5:0] E_IDLE = 6'd0;
 reg  [5:0] e_st;
 
-wire dr_ok    = (e_st == E_IDLE) & ~mpc_go & ~strstat & ~dr_wr_pend;
+wire dr_ok    = (e_st == E_IDLE) & ~mpc_go & ~strstat & ~dr_wr_pend & ~((LCSPX != 0) & (x_hold | rd1_go));
 wire d_av0    = csr[16] & ~((LCSPX != 0) & csr[20]) & (f_cnt[0] <= FIFO_LEN2);
 // FIFO 1 holding read data (0x214D) is not taken as packets
 reg  f1_out;
@@ -1178,7 +1190,8 @@ wire m_copy = (r_mpc == 16'h201A) | (r_mpc == 16'h23CB) | (r_mpc == 16'h00A9);
 wire m_line = (r_mpc == 16'h2099);
 wire m_sw   = (r_mpc == 16'h201F);
 wire m_sr   = (r_mpc == 16'h201E);
-wire m_strm = (r_mpc == 16'h001F) | (r_mpc == 16'h239C) | (r_mpc == 16'h23A2) | (r_mpc == 16'h0053);
+wire m_strx = (r_mpc == 16'h001F) | (r_mpc == 16'h239C) | (r_mpc == 16'h23A2) | (r_mpc == 16'h0053);
+wire m_strm = (LCSPX == 0) & m_strx;
 // X server rectangle operations, started by the size write (0x324)
 wire m_xmpc = (r_mpc == 16'h608F) | (r_mpc == 16'h6010) | (r_mpc == 16'h639C) | (r_mpc == 16'h6000);
 // X server trapezoids (X:C5CF0), triangles (X:C4B74) and patterned
@@ -1188,7 +1201,7 @@ wire m_xtz  = (r_mpc == 16'h2090) | (r_mpc == 16'h239D) | x_ttz;
 // X server lines: drawn on point writes, dash pattern loaded by 0x03AC
 wire m_xln  = (r_mpc == 16'h6134) | (r_mpc == 16'h03AC);
 wire m_nop  = (r_mpc == 16'h21B0) | (r_mpc == 16'h214D) | (r_mpc == 16'h2153) | (r_mpc == 16'h23C0) | (r_mpc == 16'h03C0) |
-              (r_mpc == 16'h03B7) | (r_mpc == 16'h03C7) | m_xmpc | m_xln;
+              (r_mpc == 16'h03B7) | (r_mpc == 16'h03C7) | m_xmpc | m_xln | ((LCSPX != 0) & m_strx);
 wire x_src0 = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h0011);
 wire x_fill = (r_mpc == 16'h608F) | ((r_mpc == 16'h639C) & (x_l2 == 16'h03A0)) |
               ((r_mpc == 16'h6000) & (x_l2 == 16'h0004)) |
@@ -1201,7 +1214,7 @@ wire x_stip = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h2014
 wire x_mstp = (r_mpc == 16'h639C) & (x_l2 == 16'h239E);
 // copies with a direction, and window background/border fills (X:C61C0), end
 // on page E 0x310 = {YE, XE} instead
-wire x_ctrig = x_wide & (a_pg == 4'hE) & (x_off == 10'h0C4) & (x_fill | x_copy | x_stip | x_ptil) & ~dbg_nx;
+wire x_ctrig = x_wide & (rw_pg == 4'hE) & (x_off == 10'h0C4) & (x_fill | x_copy | x_stip | x_ptil) & ~dbg_nx;
 wire x_trig = (x_wide & (x_off == 10'h0C9) & (x_fill | x_copy | x_tile | x_stip | x_ptil | x_mstp) & ~dbg_nx) | x_ctrig;
 // zero-width lines (X:C42DC PolyLine, X:C47D0 PolySegment, X:C3F6C PolyPoint,
 // dashed X:C3AE4 / X:C3D7C), points {y, x} drawable-relative.  0x300 / 0x330
@@ -1217,7 +1230,7 @@ wire x_ltrig = x_wide & x_lmode & ~dbg_nx &
                ((x_off == 10'h0C2) | (x_off == 10'h0C4) | (x_off == 10'h0C7) | (x_off == 10'h0CE));
 reg  [31:0] l_c, l_s, l_e;   // current point, line start, end
 reg         x_lin, x_lpt, o_xl, o_dsh;
-wire [31:0] xl_end = xl_rel ? {l_c[31:16] + wdata[31:16], l_c[15:0] + wdata[15:0]} : wdata;
+wire [31:0] xl_end = xl_rel ? {l_c[31:16] + x_d[31:16], l_c[15:0] + x_d[15:0]} : x_d;
 // uploads hold scanproc references while their data is queued, or the next
 // op's MPC write would abort them
 assign x_hold = x_go | x_run | g_go | rp_on | rp_st | p_ld | ov_ld | (|ov_tl) | (o_gly & (e_st != E_IDLE)) | (m_xtz & (mpc_go | (e_st != E_IDLE)));
@@ -1632,14 +1645,14 @@ always @(posedge clk) begin
         else if (ov_we || (e_st == E_IDLE && !mpc_go)) ov_ld <= 1'b0;
         if (s_trig) begin mpc_go <= 1'b1; sw81_go <= 1'b1; end
         if (x_trig) begin x_go <= 1'b1; x_cor <= x_ctrig; x_lin <= 1'b0; end
-        if (xl_mv) begin l_c <= wdata; l_phr <= 1'b1; end
+        if (xl_mv) begin l_c <= x_d; l_phr <= 1'b1; end
         if (x_ltrig) begin
             x_go <= 1'b1;  x_lin <= 1'b1;  x_lpt <= xl_pt;
-            l_s  <= xl_pt ? wdata : l_c;
+            l_s  <= xl_pt ? x_d : l_c;
             l_e  <= xl_end;  l_c <= xl_end;
         end
         if (s_rtrig) rd1_go <= 1'b1;
-        if (g_w) begin g_go <= 1'b1; g_word <= wdata; end
+        if (g_w) begin g_go <= 1'b1; g_word <= x_d; end
         if (rw_eng && rw_rg == 8'h7F && mpc_d == 16'h21B0) begin
             g_x <= 16'd0; g_org <= r_dst[23:0]; g_cx <= r_xe[31:16];
             g_xt <= (r_dloop[31:16] == 16'h01D0) && (r_9d[15:0] == 16'h21CB);
@@ -2615,7 +2628,7 @@ always @(posedge clk) begin
         endcase
         if (iw_ack) iw_req <= 1'b0;
         if (lego && LCSPX != 0) lg_pend <= 1'b1;
-        if (g_eb) g_dx <= wdata[15:0];
+        if (g_eb) g_dx <= x_d[15:0];
         if (cl_w) cl_go <= 1'b1;
     end
 end
