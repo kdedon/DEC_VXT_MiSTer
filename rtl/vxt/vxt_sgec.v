@@ -892,6 +892,7 @@ always @(posedge clk) begin
 				if (r_lastseg) begin
 					rx_in_frame <= 1'b0;
 					ri <= 1'b1;
+					rx_check <= 1'b1;	// suspend now if the list is used up
 					state <= S_IDLE;
 				end else
 					state <= S_RD0;
