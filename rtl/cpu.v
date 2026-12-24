@@ -311,6 +311,11 @@ module cpu #(
 	 */
 	reg [7:0]	cadr;
 	reg [31:0]	savpc, savpsl;
+	/* the fault being delivered: a prefetch may fault before the microcode
+	   has read these */
+	reg [31:0]	mmf_va;
+	reg [2:0]	mmf_par;
+	reg		mmf_tnv;
 	initial cadr = 8'h10;
 	always @(posedge clk)
 		if (rst)
@@ -370,9 +375,9 @@ module cpu #(
 		`IPR_SISR: ipr_val = { 16'b0, swint };
 		`IPR_MAPEN: ipr_val = { 31'b0, ipr_mapen };
 		`IPR_PME: ipr_val = { 31'b0, ipr_pme };
-		`IPR_MMVA: ipr_val = MMU_VA_I;
+		`IPR_MMVA: ipr_val = mmf_va;
 		`IPR_MCFRAME: ipr_val = mc_frame;
-		`IPR_MMPAR: ipr_val = { MMU_TNV_I, 28'b0, MMU_PAR_I };
+		`IPR_MMPAR: ipr_val = { mmf_tnv, 28'b0, mmf_par };
 		`IPR_ARITH: ipr_val = { 28'b0, afault_code != 4'd0 ? afault_code :
 		    arith_code != 4'd0 ? arith_code : 4'd1 };
 		`IPR_CMCODE: ipr_val = { 29'b0, cm_code };
@@ -2004,6 +2009,9 @@ initial debug = 0;
 
 	task mmfault;
 		begin
+			mmf_va <= MMU_VA_I;
+			mmf_par <= MMU_PAR_I;
+			mmf_tnv <= MMU_TNV_I;
 			cpu_stb <= 0;
 			cpu_write <= 0;
 			cpu_pmem <= 0;
