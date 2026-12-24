@@ -420,7 +420,16 @@ module mmu(
 			notb <= tb_off;
 
 	wire		need_xlate = mapen & ~in_pmem;
-	wire		thru = (state == S_IDLE) & ~in_probe & ~need_xlate;
+	/*
+	 * A reference that began untranslated stays so until its answer: a
+	 * MAPEN write while a prefetch is on the bus must not turn its data
+	 * into a PTE.
+	 */
+	reg		thru_q;
+	initial thru_q = 1'b0;
+	wire		thru = (state == S_IDLE) & ~in_probe & (~need_xlate | thru_q);
+	always @(posedge clk)
+		thru_q <= thru & IN_STB_I & ~UT_ACK_I & ~rst;
 
 	/* physical side */
 	assign UT_STB_O = thru ? IN_STB_I :
@@ -573,7 +582,7 @@ module mmu(
 				tb_v[tb_vi] <= tb_we;
 
 			case (state)
-			S_IDLE: if (IN_STB_I && cpu_stb && (in_probe || need_xlate)) begin
+			S_IDLE: if (IN_STB_I && cpu_stb && !thru_q && (in_probe || need_xlate)) begin
 				va <= IN_ADR_I;
 				wr <= IN_WE_I | in_wint;
 				probe <= in_probe & ~in_pmem;
