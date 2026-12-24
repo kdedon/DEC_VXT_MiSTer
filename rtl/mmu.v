@@ -412,6 +412,15 @@ module mmu(
 		id <= ipr_dat;
 	end
 
+	/*
+	 * A write to an MM register (08-0D, 38-3A) came since this walk began
+	 * (the prefetch does not wait for MTPR): the access ends as it began,
+	 * but what was found does not go into the TB.
+	 */
+	wire		mm_iw = iw && (ia[6:3] == 4'b0001 || ia[6:2] == 5'b01110);
+	reg		walk_old;
+	wire		old = walk_old | mm_iw;
+
 	/* the translation buffer off: taken at reset, which empties it */
 	reg		notb;
 	initial notb = 1'b0;
@@ -494,9 +503,8 @@ module mmu(
 
 	/*
 	 * One update port for single valid bits: set when an entry is written
-	 * (tb_we, the clock after S_SPTE, S_PTE or S_PTEW), clear for TBIS. The
-	 * two never meet: TBIS is an MTPR, and the CPU cannot execute one while
-	 * it waits for the access the MMU is translating.
+	 * (tb_we, the clock after S_SPTE, S_PTE or S_PTEW), clear for TBIS. An
+	 * MM register write in the clock of tb_we wins.
 	 */
 	wire		tbis  = iw && ia == `IPR_TBIS;
 	wire [8:0]	tb_vi = tbis ? tbidx(id) : tb_wa;
@@ -578,12 +586,15 @@ module mmu(
 				default: ;
 				endcase
 			end
-			if (tbis || tb_we)
-				tb_v[tb_vi] <= tb_we;
+			if (tbis || tb_we && !mm_iw)
+				tb_v[tb_vi] <= !tbis;
+			if (mm_iw)
+				walk_old <= 1'b1;
 
 			case (state)
 			S_IDLE: if (IN_STB_I && cpu_stb && !thru_q && (in_probe || need_xlate)) begin
 				va <= IN_ADR_I;
+				walk_old <= 1'b0;
 				wr <= IN_WE_I | in_wint;
 				probe <= in_probe & ~in_pmem;
 				tbchk <= in_probe & in_pmem;
@@ -674,7 +685,7 @@ module mmu(
 				if (!bdat[31])
 					fail(1'b1, { wr, 2'b10 });	/* PTE ref, TNV */
 				else begin
-					tb_we <= 1'b1;
+					tb_we <= !old;
 					tb_wa <= tbidx(pte_va);
 					tb_wd <= { pte_va[30:17], bdat[20:0], bdat[30:27], bdat[26] };
 					buscyc({ 2'b00, bdat[20:0], pte_va[8:0] }, 1'b0, 32'd0, S_PTE);
@@ -695,7 +706,7 @@ module mmu(
 					/* set PTE<M>: rewrite the PTE where it was read */
 					buscyc(badr, 1'b1, bdat | 32'h04000000, S_PTEW);
 				else begin
-					tb_we <= 1'b1;
+					tb_we <= !old;
 					tb_wa <= tbidx(va);
 					tb_wd <= { va[30:17], bdat[20:0], bdat[30:27], bdat[26] };
 					pa <= { 2'b00, bdat[20:0], va[8:0] };
@@ -704,7 +715,7 @@ module mmu(
 			end
 
 			S_PTEW: begin
-				tb_we <= 1'b1;
+				tb_we <= !old;
 				tb_wa <= tbidx(va);
 				tb_wd <= { va[30:17], pte[20:0], pte[30:27], 1'b1 };
 				pa <= { 2'b00, pte[20:0], va[8:0] };
