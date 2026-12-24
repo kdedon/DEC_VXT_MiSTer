@@ -125,8 +125,10 @@ module vax_cpuport #(
 	assign f_sel  = pmem ? 4'b1111 : imask[3:0];
 	assign f_dat  = pmem ? wdat : (wdat << {ioff, 3'b000});
 
-	// the bytes of the reference at the bottom (pmem: aligned longwords)
-	wire [31:0] f_rd = pmem ? f_rdat : (f_rdat >> {ioff, 3'b000});
+	// the bytes of the reference at the bottom, zero above its size (pmem:
+	// aligned longwords)
+	wire [31:0] f_keep = { {16{isz == 2'd2}}, {8{isz != 2'd0}}, 8'hFF };
+	wire [31:0] f_rd = pmem ? f_rdat : ((f_rdat >> {ioff, 3'b000}) & f_keep);
 
 	generate if (REGACK != 0) begin : g_reg
 		// Justification: the registered answer (timing fallback)

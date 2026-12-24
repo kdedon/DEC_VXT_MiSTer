@@ -341,7 +341,8 @@ module tb_cpu #(
 	wire  [3:0] f_sel = cpu_pmem ? 4'b1111 : f_mask[3:0];
 	wire [31:0] f_wd  = cpu_pmem ? cpu_wdata : (cpu_wdata << {cpu_addr[1:0], 3'b000});
 	wire [31:0] f_rw  = mem[cpu_addr[24:2]];
-	wire [31:0] f_rd  = cpu_pmem ? f_rw : (f_rw >> {cpu_addr[1:0], 3'b000});
+	wire [31:0] f_keep = { {16{f_sz == 2'd2}}, {8{f_sz != 2'd0}}, 8'hFF };
+	wire [31:0] f_rd  = cpu_pmem ? f_rw : ((f_rw >> {cpu_addr[1:0], 3'b000}) & f_keep);
 	always @(posedge clk)
 		if (f_ack && cpu_write) begin
 			if (f_sel[0]) mem[cpu_addr[24:2]][7:0]   <= f_wd[7:0];
@@ -356,6 +357,25 @@ module tb_cpu #(
 	assign cpu_ack   = vc_ack;
 	assign cpu_rdata = vc_rdata;
 `endif
+
+	// A byte or word read returns zero above its size, whichever path
+	// answers it: clocks that broke this, and the first one's reference.
+	reg  [31:0] rdhi_n;
+	reg  [31:0] rdhi_adr, rdhi_dat;
+	reg   [1:0] rdhi_sz;
+	initial rdhi_n = 32'd0;
+	wire        rdhi = cpu_stb && cpu_ack && !cpu_write && !cpu_probe && !mcheck &&
+	                   (cpu_size == 2'd0 ? |cpu_rdata[31:8] :
+	                    cpu_size == 2'd1 ? |cpu_rdata[31:16] : 1'b0);
+	always @(posedge clk)
+		if (rdhi) begin
+			if (rdhi_n == 32'd0) begin
+				rdhi_adr <= cpu_addr;
+				rdhi_dat <= cpu_rdata;
+				rdhi_sz  <= cpu_size;
+			end
+			rdhi_n <= rdhi_n + 32'd1;
+		end
 
 endmodule
 

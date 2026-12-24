@@ -42,7 +42,8 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
 
 The program runs from PSL 041F0000 (kernel mode, interrupt stack, IPL 1F) and
 must end in HALT. Both machines are compared on R0..R14, PSL, the PC after the
-HALT and the dumped memory.
+HALT and the dumped memory; the RTL also fails a test if a byte or word read
+returned bits above its size.
 
 Needs: the reference simulator (REFSIM environment variable; by default the
 open-simh vax8600 binary in ../open-simh/BIN) and the RTL
@@ -171,6 +172,8 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
             res[f[0]] = int(f[1], 16)
         elif f[0] == 'M':
             res['M%08X' % int(f[1], 16)] = int(f[2], 16)
+        elif f[0] == 'RDHI':
+            res['rdhi'] = line
         elif f[0] == 'CLOCKS':
             res['clocks'] = int(f[1])
     return res, out
@@ -217,6 +220,8 @@ def main():
         if d['halt'] is not None and r.get('halt') != d['halt']:
             diffs.append('  halt code  expected %X  rtl %s' % (
                 d['halt'], '%X' % r['halt'] if 'halt' in r else '--'))
+        if 'rdhi' in r:
+            diffs.append('  read above its size: ' + r['rdhi'])
         for k in keys:
             if k in d['ignore']:
                 continue

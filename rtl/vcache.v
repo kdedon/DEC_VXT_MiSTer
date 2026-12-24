@@ -128,6 +128,9 @@ module vcache(
 	wire [31:0]	iadrh = { IN_ADR_I[31:2], 2'b0 } + 32'd4;
 	wire		ipage = &IN_ADR_I[8:2];
 
+	/* the bytes of the access: a read returns zero above its size */
+	wire [31:0]	rkeep = { {16{csz[1]}}, {8{csz != `O_BYTE}}, 8'hFF };
+
 	/* Shift quad word left */
 	always @* begin
 		case (coff)
@@ -218,7 +221,7 @@ module vcache(
 		end
 		`FASTPATH: if (UT_ACK_I) begin
 			if (IN_WE_I == 0)
-				in_rdata <= UT_DAT_I;
+				in_rdata <= UT_DAT_I & rkeep;
 			ut_stb <= 0;
 			in_ack <= 1;
 			state <= `SETTLE;
@@ -289,7 +292,7 @@ module vcache(
 
 		/* Return an unaligned word */
 		`RETWD: begin
-			in_rdata <= shifted_bytes;
+			in_rdata <= shifted_bytes & rkeep;
 			in_ack <= 1;
 			state <= `SETTLE;
 		end

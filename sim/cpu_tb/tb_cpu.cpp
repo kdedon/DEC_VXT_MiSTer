@@ -13,6 +13,8 @@
 //   R0 .. R14          general registers
 //   PSL                processor status longword
 //   M addr value       memory longwords asked for
+//   RDHI n adr dat sz  n clocks a byte or word read returned bits above its
+//                      size (the first: address, data, size); only if any
 //   CLOCKS n           clocks until the halt
 //
 // Environment: TRACE=1 prints every instruction (PC, opcode); BUSTRACE=1
@@ -254,6 +256,10 @@ int main(int argc, char **argv) {
 		for (unsigned k = 0; k < n; k++, a += 4)
 			printf("M %08X %08X\n", a, R->tb_cpu__DOT__mem[(a >> 2) & 0x7FFFFF]);
 	}
+	if (R->tb_cpu__DOT__rdhi_n)
+		printf("RDHI %u %08X %08X %d\n", R->tb_cpu__DOT__rdhi_n,
+		       R->tb_cpu__DOT__rdhi_adr, R->tb_cpu__DOT__rdhi_dat,
+		       (int)R->tb_cpu__DOT__rdhi_sz);
 	printf("CLOCKS %llu\n", (unsigned long long)(cycles - t0));
 	delete tb;
 	return 0;
