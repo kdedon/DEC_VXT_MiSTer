@@ -408,7 +408,7 @@ always @(posedge clk)
 wire        h_cap   = ~((hcap ? h_wait[14] : h_wait[15]) & ~dbg_nc) & ~dbg_na;
 // TBC reads (status polls) are answered while an X operation runs; an op can
 // outlast the CPU bus timeout
-// a byte or word write merges into the register's stored value, read first
+// a byte or word write merges into the register's value, read first
 wire        h_part  = wr & ~&be & (a_scn | a_tbc);
 reg         h_pok;
 wire        h_start = sel & ~h_busy & ~ack & ~(x_hold & h_cap & ~(a_tbc & ~wr & ~dbg_ha)) &
@@ -443,14 +443,23 @@ wire        rw_fram = rw_en & ~host_rw & d_fram;
 wire        rw_tbc  = host_rw ? a_tbc : d_hdr[21] & ((LCSPX == 0) | (d_hdr[19:16] == 4'd0));
 wire [3:0]  rw_pg   = host_rw ? a_pg : (LCSPX != 0) ? d_hdr[15:12] : 4'd2;
 wire [7:0]  rw_rg   = host_rw ? a_rg : d_hdr[9:2];
-wire [31:0] h_old   = a_tbc ? tbc_q : scn_q;
+reg  [31:0] h_live;          // the value of a register that changes by itself
+reg  [1:0]  h_lsel;          // its halves
+wire [31:0] h_st    = a_tbc ? tbc_q : scn_q;
+wire [31:0] h_old   = {h_lsel[1] ? h_live[31:16] : h_st[31:16], h_lsel[0] ? h_live[15:0] : h_st[15:0]};
 wire [31:0] h_wdm   = {be[3] ? wdata[31:24] : h_old[31:24], be[2] ? wdata[23:16] : h_old[23:16],
                        be[1] ? wdata[15:8]  : h_old[15:8],  be[0] ? wdata[7:0]   : h_old[7:0]};
 wire [31:0] rw_d    = host_rw ? h_wdm : d_val;
 // only the lanes written: bits that act when written as ones
 wire [31:0] rw_w    = host_rw ? wdata & {{8{be[3]}}, {8{be[2]}}, {8{be[1]}}, {8{be[0]}}} : d_val;
-// the stored value is current one clock after the address, unless a register was just written
-always @(posedge clk) h_pok <= sel & ~h_busy & ~ack & ~rw_en;
+// the value is current one clock after the address, unless a register was
+// just written (a microcode word takes a clock more) or a FIFO moved
+reg         rw_enq;
+wire        fe_pinc, fe_ginc;
+always @(posedge clk) begin
+    rw_enq <= rw_en;
+    h_pok  <= sel & ~h_busy & ~ack & ~rw_en & ~rw_enq & ~fe_pinc & ~fe_ginc;
+end
 wire        rw_scn  = rw_en & ~rw_tbc & ~((LCSPX != 0) & ~host_rw & d_hdr[21]);
 wire        rw_eng  = rw_scn & (rw_pg <= 4'd2);
 wire        rw_p3   = rw_scn & (rw_pg == 4'd3);
@@ -748,8 +757,8 @@ wire        ev_wthr  = fe_rw & (rw_rg[2:0] == 3'd4);
 wire        ev_hget  = h_rd0 & a_tbc & a_fset & (a_rg[2:0] == 3'd0) & f_lt[fe_k];
 wire        ev_pop   = eside_ok & (dr_pop_req | e_pop_req) & f_lt[fe_k];
 wire        ev_eput  = eside_ok & e_put_req & ~dr_pop_req & f_nz[fe_k];
-wire        fe_pinc  = ev_rwput | ev_eput | w_p1 | w_p2;
-wire        fe_ginc  = ev_hget | ev_pop;
+assign      fe_pinc  = ev_rwput | ev_eput | w_p1 | w_p2;
+assign      fe_ginc  = ev_hget | ev_pop;
 wire        f_pop_s  = ev_pop & (fe_k == s_fi);     // the stream's FIFO is popped
 
 wire [FIFO_AW-1:0] fe_put = f_put[fe_k];
@@ -2742,6 +2751,31 @@ end
 // ======================================================================
 // Host transaction
 // ======================================================================
+// what a byte or word write leaves of a register that is not only written by
+// the host at that address
+always @(posedge clk) begin
+    h_lsel <= 2'b11;
+    h_live <= 32'd0;
+    if (a_tbc) begin
+        case (a_rg[2:0])
+            3'd1:    h_live[FIFO_AW+1:2] <= f_put[a_fi];
+            3'd2:    h_live[FIFO_AW+1:2] <= f_get[a_fi];
+            3'd3:    h_live[15:0] <= (a_fi == 2'd1) ? f1_rcnt : f_cnt[a_fi];
+            3'd4:    h_live[15:0] <= f_thr[a_fi];
+            default: h_lsel <= 2'b00;
+        endcase
+        if (~a_fset) h_lsel <= 2'b00;
+    end else case (a_rg)
+        8'h4B:   h_live <= {6'd0, uc_addr, uc_hi};
+        8'hFE:   h_live <= uc_q[31:0];
+        8'h78:   h_live <= r_dst;
+        8'h79:   h_live <= r_src;
+        8'h7F:   begin h_live <= {16'd0, r_mpc}; h_lsel <= 2'b01; end
+        default: h_lsel <= 2'b00;
+    endcase
+    if (a_scn & (a_pg > 4'd2)) h_lsel <= 2'b00;
+end
+
 reg [31:0] rd_mux;
 always @* begin
     rd_mux = 32'd0;
