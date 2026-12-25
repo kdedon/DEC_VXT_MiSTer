@@ -1,9 +1,7 @@
 // SPX (DEC 21-30389 scan processor + TBC) drawing engine for the VXT 2000.
 //
 // The scanproc microcode is not emulated: the MPC value written selects a
-// fixed-function unit.  Semantics follow the SPX option ROM's self-tests
-// (docs/VXT_SPX_OPS.md); register sequencing and FIFOs follow open-simh
-// VAX/vax4xx_ve.c.
+// fixed-function unit.  Semantics follow the SPX option ROM's self-tests.
 //
 // Common rules:
 //   * Pixel (x, y) of an op is at DSTPIX[23:0] + (y-YS)*dpitch + (x-XS), the
@@ -38,7 +36,7 @@
 //          COMMAND bit 11 skips the first point, bit 10 the last.
 //   X server zero-width lines: MPC 0x639C with 0x7A4 = 0x03B3 or 0x239D
 //          (other pitch or a clip list: 0x6000 / 0x2001 bound at load
-//          address 0x39C, X:BE824), 0x6000 with 0x2001, dashed 0x6134 with
+//          address 0x39C), 0x6000 with 0x2001, dashed 0x6134 with
 //          0x2137 / 0x23B9.  Points are {y, x}
 //          plus the drawable origin 0x2208, pixel (0, 0) at DSTPIX.  Page
 //          D/E 0x300 or 0x330 sets the current point; 0x308 = {y, x}, 0x31C
@@ -52,33 +50,33 @@
 //          on each 0x300 / 0x330 write and steps per pixel across lines.
 //          Off pixels are skipped, or drawn in BG when 0x268 low = 0x239F
 //          (double dash) at the 0x03AC write.
-//   0x201F / 0x201E  stream write / read through FIFO 0 (also the simh
+//   0x201F / 0x201E  stream write / read through FIFO 0 (also the
 //          entries 0x001F, 0x0053, 0x239C, 0x23A2, direction from TBC CSR
 //          bit 10).  XEND/YEND inclusive, 4 pixels per longword, byte 0
 //          first; read data ANDed with READ_MASK[7:0].  0x201E waits for
 //          TBC CSR bit 11 (STRR may be written after MPC).
-//   The simh entries wait for TBC CSR bit 11 (stream status, set by a TBC CMD
-//   stream command) before moving data: on the VXT, 0x239C and 0x23A2 are X
+//   The entries 0x001F to 0x23A2 wait for TBC CSR bit 11 (stream status,
+//   set by a TBC CMD stream command) before moving data: on the VXT, 0x239C and 0x23A2 are X
 //   server overlays, followed by the 0x39200004 start below, which aborts them.
 //   0x2153, 0x23C0, 0x03C0  no-op, no done.
-//   X server rectangles (from its write log): MPC 0x608F, 0x6010 or 0x639C
+//   X server rectangles: MPC 0x608F, 0x6010 or 0x639C
 //          is written first (no-op here); the op runs on the size write to
 //          wide-decode 0x324 (page D or E) = {h, w}, at 0x330 = {y, x} plus
-//          the drawable origin 0x2208 (X:B68E8; 0x1208 before copies,
-//          X:C264F), from DSTPIX (page D/E 0x7B8; bits 26:24 name the
+//          the drawable origin 0x2208 (0x1208 before copies),
+//          from DSTPIX (page D/E 0x7B8; bits 26:24 name the
 //          plane of a 1-bit pixmap), pitch STRIDE (also at 0x3E8), source SRCPIX (0x7C0),
 //          GX function DESTLOOP[3:0] (0x270 = {.., 0x2000 + alu}), K =
 //          SRCMASK.  0x608F, 0x639C with 0x7A4 = 0x03A0 and 0x6000 with
-//          0x7A4 = 0x0004 (rectangles X:C5144, spans X:C56F8): fill with FG.
+//          0x7A4 = 0x0004 (rectangles, spans): fill with FG.
 //          0x6010 with 0x7A4 = 0x20A8 and 0x268 low = 0x0011: copy from the
 //          source (fill with FG when COMMAND bit 6 is clear); 0x2012:
 //          transparent stipple (FG where the source plane bit is set);
 //          0x2014: opaque stipple (FG / BG).  The plane is SRCPIX bits 26:24.
-//          Copies that may overlap (X:C2534, X:C29A0) instead write 0x330 =
+//          Copies that may overlap instead write 0x330 =
 //          {YS, XS} and then page E 0x310 = {YE, XE}, which starts the op:
 //          corners (plus 0x2208) and SRCPIX as for COMMAND bits 0/1 (X / Y
 //          decrement).  SRCPIX is absolute: the server adds the source's
-//          origin itself (X:C26F6).
+//          origin itself.
 //          Patterns: 0x2147 loads XE pixels from SRCPIX into the pattern
 //          store, W = the source pitch, H = XE / W (both powers of two up
 //          to 16); 0x639C with 0x7A4 = 0x03B2 fills a rectangle with it,
@@ -87,16 +85,16 @@
 //          stipple, GX of the overlay ALU (else GXcopy).  Started by
 //          0x324: px, py = 0x330 + 0x2208; by page E 0x310: px = 0x268,
 //          py = 0x26C.  0x239F with 0x7A4 =
-//          0x239F (X:C5F14) fills a trapezoid as 0x2090 with the pattern,
+//          0x239F fills a trapezoid as 0x2090 with the pattern,
 //          px = 0x268 - XS, py = 0x26C at row YS.  Host references to the
 //          scanproc wait while one is pending or running.
-//          0x639C with 0x7A4 = 0x239E (X:C6BF0, text with a tiled or
+//          0x639C with 0x7A4 = 0x239E (text with a tiled or
 //          stippled fill): source as for 0x6010 (SRCPIX, pitch STRIDE high;
 //          0x268 low picks tile or stipple), drawn only where the 1-bit mask
 //          at 0x1270 (pitch 0x2274 high, plane in bits 26:24) is set, clipped,
 //          GX as at the 0x639C write.  The mask is drawn first as ImageText
-//          into an off-screen pixmap (X:C3688).
-//   0x2090 (X:C5CF0, after 0x608F) and 0x239D (X:C4B74, after 0x639C):
+//          into an off-screen pixmap.
+//   0x2090 (after 0x608F) and 0x239D (after 0x639C):
 //          trapezoid fill as 0x2019 at absolute x, y (DSTPIX = the drawable's
 //          pixel 0,0).  0x239D is a triangle: XE/SR/YE is the edge to the middle
 //          vertex (left when COMMAND bit 0), whose weight goes with it; at
@@ -106,10 +104,10 @@
 //   X server fills (0x608F, 0x6000/0x0004, 0x639C/0x03A0, 0x6010 fill),
 //   copies, tiles and stipples started by 0x324 draw only inside the clip
 //   0x23C0 .. 0x23C4-1, tested at {y, x} + 0x2208 (a tile of any size is
-//   copied in tile-sized pieces from the grid point left of the rectangle,
-//   X:C537C); trapezoids and triangles test their absolute x, y.  0x310 ops,
+//   copied in tile-sized pieces from the grid point left of the rectangle);
+//   trapezoids and triangles test their absolute x, y.  0x310 ops,
 //   the 0x03B2 pattern fill, ROM entries and uploads are not clipped.
-//   Clip list (GC clip of more than one box, X:B6264): the GC flush writes
+//   Clip list (GC clip of more than one box): the GC flush writes
 //   r9D = {0x005F, ..}, r9E = {.., routine} and 0x400C = 0xBF000000 | the
 //   list's longword address; the op then writes 0x0050 to MPC or 0x7A4 in
 //   place of its routine, taken as r9E[15:0].  Line descriptors carry
@@ -120,20 +118,20 @@
 //   0x310 ones, but including copies and 0x03B2), trapezoids, triangles, X
 //   lines and X text draw only inside a kept box, as well as inside 0x23C0
 //   .. 0x23C4-1.  A pixel (x, y) of a box (0x23C0 frame) is written at
-//   DSTPIX + address delta + x + y * (pitch + pitch delta) (X:B6B5A-B6BAD);
+//   DSTPIX + address delta + x + y * (pitch + pitch delta);
 //   copy sources are not moved.
-//   0x239C after a write to register 0x8E: the X server's colormap store
-//          (X:B5AA4), done at once.  Register 0x8E holds R, G, B in bytes
+//   0x239C after a write to register 0x8E: the X server's colormap store,
+//          done at once.  Register 0x8E holds R, G, B in bytes
 //          0-2 and the DoRed/DoGreen/DoBlue flags in byte 3; 0x8D holds the
 //          entry's off-screen pixel address (0x3F000000 + W*H + 0x20 +
 //          0x30 * pixel).  Both go out on cmap_* for the Bt459 palette.
-//   0x23FA (X:BD488): overlay load.  CMAP_A (0x8D) bits 21:0 = the image's
+//   0x23FA: overlay load.  CMAP_A (0x8D) bits 21:0 = the image's
 //          longword address, CMAP_D (0x8E) = control-store base << 16.  The
 //          image header holds the longword count n in bits 31:16; when the
 //          last microword (longwords n-2, n-1) is an ALU write (low half
 //          0xC3ED / 0xCBED), its bits 3:0 become the GX function of ALU entry
 //          0x2000 + base, otherwise that entry is cleared.  The patterned
-//          line overlays (label 0xD7 + alu, X:B7F58) instead end with 0xC965
+//          line overlays (label 0xD7 + alu) instead end with 0xC965
 //          after an ALU write (low half 0x8BED) whose operand bits 1 and 2
 //          are swapped: GX = {b3, b1, b2, b0}.  An op whose 0x2270
 //          low half is a set entry uses its GX: fills, lines, triangles; the
@@ -170,34 +168,34 @@
 //   0x39200004 bit 31, after MPC 0x214D: the rectangle at 0x330 = {y, x}
 //   of size 0x300 = {h-1, w-1} from DSTPIX (pitch STRIDE) is put into FIFO
 //   1, 4 pixels per longword; all CPU references wait until it is done.
-//   Fill/copy/vector/stream set cp_int_status bit 1 when done; STATUS bit 8
+//   Fill/copy/vector/stream set cp_int_status bits 0 and 1 when done (a
+//   frame's end sets bit 0 too); STATUS bit 8
 //   is cleared by the MPC write and set when no op is running or queued
 //   (the ROM console polls it per glyph). Streams also clear TBC CSR bit 11.
 // Direct framebuffer access (0x38000000, 4 MB window): writes change only
 // the bits set in WRITE_MASK (read-merge-write unless the mask is all ones);
 // reads return fb & READ_MASK.
 //
-// Differences from simh besides the above:
+// Timing, streams and FIFOs:
 //   * Ops run as soon as MPC is written; done bits are held back until at
 //     least DONE_MIN clocks after the start, so software that clears
-//     cp_int_status right after writing MPC (NetBSD does) still sees done.
+//     cp_int_status right after writing MPC still sees done.
 //     Fills, copies and vectors do not wait for that delay: the next op may
 //     start, and the done bit is raised DONE_MIN clocks after the start of the
 //     last op once the engine is idle.
-//   * A stream continues where it stopped when FIFO 0 runs dry or fills
-//     (simh restarts at XS,YS on every call).  Stream read stops at the end of
-//     the rectangle, puts a final partial longword (zero-padded) and signals
-//     done.  A diag FIFO 0 clear, sync reset or a new MPC write aborts a
+//   * A stream continues where it stopped when FIFO 0 runs dry or fills.
+//     Stream read stops at the end of the rectangle, puts a final partial
+//     longword (zero-padded) and signals done.  A diag FIFO 0 clear, sync reset or a new MPC write aborts a
 //     stream without done.
-//   * FIFO pointers wrap at the FIFO depth (simh wraps at the byte length).
+//   * FIFO pointers wrap at the FIFO depth.
 //     Put and get read and write as byte offsets.  Writing put (the VXT X
 //     server fills FIFO RAM directly, then writes put) sets the count to
-//     FIFO_LEN - (put - get); simh only stores it.  While FIFO 1 holds read data
+//     FIFO_LEN - (put - get).  While FIFO 1 holds read data
 //     (0x214D) its count reads as the bytes queued, not the space free.
 //   * A FIFO packet (header + data) is taken only when both longwords are
 //     present, and packets wait while an op runs.
 //
-// Not emulated (docs/VXT_SPX.md); reported, none hang the bus:
+// Not emulated; reported, none hang the bus:
 //   * Other MPC entries, notably the X server's overlay routines (control
 //     store 0x380-0x3DA, 0x000-0x011), plus MPC bits 13/14.
 //     Report: dbg_unk_mpc pulses with dbg_mpc = the MPC value; sticky flag,
@@ -208,7 +206,7 @@
 //   * Wide-decode scanproc registers (4 KB pages 4-15 of the 0x39000000
 //     window) are stored per page and read back but do not alias onto
 //     engine registers; a write pulses dbg_unk_reg with dbg_reg_addr and
-//     sets the sticky flag at 0x39BF0000 bit 1.  Pages 0-2 alias as in simh
+//     sets the sticky flag at 0x39BF0000 bit 1.  Pages 0-2 alias
 //     (register = addr[9:2]); page 3 holds CMDALT/WRITE_MASK/READ_MASK.
 //   * Other registers are stored and read back with no effect.
 //   * cp_int_status bit 11+4n (FIFO n empty, FIFO_EMPTY_BITS) is off in
@@ -471,7 +469,7 @@ wire        g_eb    = x_w & (rw_pg == 4'hC) & (x_off == 10'h3AC);   // 0xCEB0
 // ======================================================================
 // Scanproc registers
 // ======================================================================
-// Justification: operand registers, latched by the engine at op start.
+// operand registers, latched by the engine at op start.
 reg [31:0] r_xs, r_ys, r_xe, r_ye, r_dst, r_src, r_cmd, r_fg, r_bg, r_dloop;
 reg [31:0] r_sm, r_dm, r_main3, r_stride, r_sl, r_sr;
 reg [31:0] r_wmask, r_rmask;
@@ -484,10 +482,10 @@ reg [31:0] r_9a, x_pos, x_siz, x_ext, x_end;
 reg [31:0] r_9d, r_9e;
 reg [15:0] x_l2;
 reg        x_mcl;           // 0x7A4 written as 0x0050: the op draws through the clip list
-// Clip list (X:B6AB0): 0x400C = 0xBF000000 | list longword address, written
+// Clip list: 0x400C = 0xBF000000 | list longword address, written
 // by the GC flush of a GC whose clip has more than one box.  Such a GC's ops
 // carry r9D high = 0x005F and write 0x0050 where they would write their own
-// routine (MPC or 0x7A4); r9E low holds that routine (X:B89E1-B89FF).
+// routine (MPC or 0x7A4); r9E low holds that routine.
 reg [21:0] r_cl;
 reg        cl_go;
 wire       cl_mode = r_9d[31:16] == 16'h005F;
@@ -534,7 +532,7 @@ reg [9:0]  uc_addr;
 reg [15:0] uc_hi;
 wire       uc_we = rw_eng & (rw_rg == 8'hFE);
 
-// Overlay ALUs (X:BE670 kind 7): an op's ALU entry 0x2000 + base names an
+// Overlay ALUs: an op's ALU entry 0x2000 + base names an
 // overlay loaded at control store base by MPC 0x23FA.  Per base: {valid, GX}
 // from the overlay's last microword (see E_ORDD).
 reg        ov_we;
@@ -609,7 +607,7 @@ always @(posedge clk) begin
             d_mask <= r_cma;  d_len <= r_cmd8[5:0];  d_dbl <= r_9a[15:0] == 16'h239F;
         end
         if (rw_eng && rw_rg == 8'h7F && mpc_d == 16'h639C) x_tgx <= dl_gx;
-        // the fill style's routine (X:B870C); later 0x268 writes are phases
+        // the fill style's routine; later 0x268 writes are phases
         if (rw_eng && rw_rg == 8'h9A && (rw_d[15:0] == 16'h0011 || rw_d[15:0] == 16'h2012 ||
                                          rw_d[15:0] == 16'h2014))
             x_lab <= rw_d[15:0];
@@ -805,7 +803,7 @@ wire [FIFO_AW-1:0] a_fidx = addr[FIFO_AW+1:2];
 localparam  NFW    = (LCSPX != 0) ? 2 : 1;
 
 // host RAM writes keep their byte enables: the CPU's MOVC3 writes bytes
-// where its source longword crosses a page (X:BDAAF)
+// where its source longword crosses a page
 reg                fm_we, fm_wx;
 reg  [1:0]         fm_wk;
 reg  [FIFO_AW-1:0] fm_wi;
@@ -928,7 +926,7 @@ localparam [2:0] OP_RECT = 3'd0, OP_SW = 3'd2, OP_SR = 3'd3, OP_LINE = 3'd4;
 localparam [1:0] CL_FILL = 2'd0, CL_COPY = 2'd1, CL_TRN = 2'd2, CL_OPQ = 2'd3;
 localparam [10:0] CHUNK  = 11'd2032;        // pixels per line-buffer pass (<= 255 beats)
 
-// Justification: operands latched at op start (registers may change meanwhile).
+// operands latched at op start (registers may change meanwhile).
 reg  [5:0]  e_ret;
 reg  [2:0]  o_op;
 reg  [1:0]  o_cls;
@@ -969,7 +967,7 @@ wire [31:0] gl_w = rp_sel ? rp_q[31:0]  : g_word;
 reg  [15:0] g_cx;           // XE at MPC 0x21B0: the string's x on screen, for clipping
 reg  [23:0] g_org;          // DSTPIX at MPC 0x21B0: later DSTPIX writes don't move the text
 reg  [24:0] g_ra;
-// MPC 0x23FA (X:BD488): CMAP_A = image longword address, CMAP_D = base << 16
+// MPC 0x23FA: CMAP_A = image longword address, CMAP_D = base << 16
 reg  [23:0] ov_ra;
 reg  [9:0]  ov_base;
 reg  [2:0]  ov_k;
@@ -995,7 +993,7 @@ reg  [31:0] o_fg, o_bg, o_m3, o_k;
 reg  [31:0] o_rk;           // planes of the destination the function sees
 reg  [3:0]  o_gx;
 reg  [7:0]  o_rm;
-// Justification: rectangle / trapezoid walk state.
+// rectangle / trapezoid walk state.
 reg  [15:0] o_rows, o_W, o_rw;
 reg  [16:0] o_xo0, o_cx;
 // clip of rectangle and trapezoid rows: span x base and row y in the clip's
@@ -1041,8 +1039,8 @@ wire [9:0]  cs_lo1 = cs_up ? cl_i + 10'd1 : cs_lo;
 wire [9:0]  cs_hi1 = cs_up ? cs_hi : cl_i;
 wire [10:0] cs_sum = {1'b0, cs_lo1} + {1'b0, cs_hi1};
 reg  [24:0] o_rbase, o_sbase, o_dstep, o_sstep;
-// 16 x 16 fill through a mask (X:C6BF0): the server keeps 16 x 16 patterns
-// rotated by the drawable origin (X:B637C), so the source is read at the
+// 16 x 16 fill through a mask: the server keeps 16 x 16 patterns
+// rotated by the drawable origin, so the source is read at the
 // absolute position mod 16 from the pattern's row 0 at o_pb
 reg         o_wrap;
 reg  [24:0] o_pb;
@@ -1059,7 +1057,7 @@ reg  [24:0] o_drow, o_srow;
 wire [8:0]  p_bi = {6'd0, o_srow[2:0]} + p_i;   // pattern load: byte in lb_src
 reg  [11:0] e_cnt;
 reg         e_stream_done;
-// Justification: trapezoid edges (16.16 position, carry state, slope, weight).
+// trapezoid edges (16.16 position, carry state, slope, weight).
 reg  [15:0] t_lf, t_li, t_rf, t_ri, t_lw, t_rw;
 reg         t_lc, t_rc;
 reg  [31:0] t_ls, t_rs;
@@ -1068,7 +1066,7 @@ reg  [15:0] t_sw;
 reg         t_3, t_3l;
 reg  [31:0] t_s3;
 reg  [15:0] t_w3;
-// Justification: vector Bresenham state.
+// vector Bresenham state.
 reg  [15:0] l_xa, l_ya;
 reg  [16:0] l_dx, l_dy, l_n;
 reg         l_skf, l_skl, l_draw;
@@ -1128,7 +1126,7 @@ reg         done_pend;                      // op finished, done bit not yet rai
 wire        op_done;
 
 // Vector write queue: accumulator beats waiting for the framebuffer port.
-// Justification: 4-entry FIFO in flops (address, byte enables, data).
+// 4-entry FIFO in flops (address, byte enables, data).
 reg  [93:0] wq [0:3];
 reg  [1:0]  wq_wp, wq_rp;
 reg  [2:0]  wq_n;
@@ -1149,7 +1147,7 @@ reg  [31:0] cpu_rd;
 assign busy = (e_st != E_IDLE) | mpc_go | cl_go | (d_st != D_IDLE) | dr_wr_pend | done_pend |
               (~strstat & d_av);
 
-// A FIFO 0 clear does not end a drain: the X server clears the FIFO (X:BDB26)
+// A FIFO 0 clear does not end a drain: the X server clears the FIFO
 // before sending the stream's last longword.
 wire abort_ev = (diag_w & (rw_w[4] | (rw_w[0] & ~o_drain))) | (rw_eng & (rw_rg == 8'h7F)) | s_trig;
 
@@ -1183,8 +1181,8 @@ wire m_strx = (r_mpc == 16'h001F) | (r_mpc == 16'h239C) | (r_mpc == 16'h23A2) | 
 wire m_strm = (LCSPX == 0) & m_strx;
 // X server rectangle operations, started by the size write (0x324)
 wire m_xmpc = (r_mpc == 16'h608F) | (r_mpc == 16'h6010) | (r_mpc == 16'h639C) | (r_mpc == 16'h6000);
-// X server trapezoids (X:C5CF0), triangles (X:C4B74) and patterned
-// trapezoids (X:C5F14), absolute coordinates
+// X server trapezoids, triangles and patterned
+// trapezoids, absolute coordinates
 wire x_ttz  = (r_mpc == 16'h239F) & (x_l2 == 16'h239F) & ~dbg_ctl[0];
 wire m_xtz  = (r_mpc == 16'h2090) | (r_mpc == 16'h239D) | x_ttz;
 // X server lines: drawn on point writes, dash pattern loaded by 0x03AC
@@ -1199,14 +1197,14 @@ wire x_copy = x_src0 & r_cmd[6];
 wire x_ptil = (r_mpc == 16'h639C) & (x_l2 == 16'h03B2) & ~dbg_ctl[0];
 wire x_tile = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h2012);
 wire x_stip = (r_mpc == 16'h6010) & (x_l2 == 16'h20A8) & (r_9a[15:0] == 16'h2014);
-// tile or stipple through a 1-bit mask (X:C6BF0, stippled text)
+// tile or stipple through a 1-bit mask (stippled text)
 wire x_mstp = (r_mpc == 16'h639C) & (x_l2 == 16'h239E);
-// copies with a direction, and window background/border fills (X:C61C0), end
+// copies with a direction, and window background/border fills, end
 // on page E 0x310 = {YE, XE} instead
 wire x_ctrig = x_wide & (rw_pg == 4'hE) & (x_off == 10'h0C4) & (x_fill | x_copy | x_stip | x_ptil) & ~dbg_nx;
 wire x_trig = (x_wide & (x_off == 10'h0C9) & (x_fill | x_copy | x_tile | x_stip | x_ptil | x_mstp) & ~dbg_nx) | x_ctrig;
-// zero-width lines (X:C42DC PolyLine, X:C47D0 PolySegment, X:C3F6C PolyPoint,
-// dashed X:C3AE4 / X:C3D7C), points {y, x} drawable-relative.  0x300 / 0x330
+// zero-width lines (PolyLine, PolySegment, PolyPoint, dashed),
+// points {y, x} drawable-relative.  0x300 / 0x330
 // set the current point; a line to the new point is drawn on 0x308 = {y, x},
 // 0x31C = {dy, dx} or 0x310 = {y, x}; 0x338 = {y, x} plots one pixel
 wire x_ldsh  = (r_mpc == 16'h6134) & ((x_l2 == 16'h2137) | (x_l2 == 16'h23B9));
@@ -1479,7 +1477,7 @@ wire [24:0] c_step  = c_off + ((e_st == E_LPIX) ? cb_yd : cb_pd);
 // offset of the row in the box read (E_CLIP3) or the box held
 wire [24:0] c_boxo  = ((e_st == E_CLIP3) ? cl_q[104:80] : cb[104:80]) + c_m[24:0];
 // ImageText background: the replay draws only rows r9A high .. low-1, the
-// font's ascent / descent box as the chunk end sets it (X:C35A3-C3663)
+// font's ascent / descent box as the chunk end sets it
 wire        g_rin   = ($signed(g_py) >= $signed(rp_top)) & ($signed(g_py) < $signed(rp_bot));
 wire        g_draw  = (s_word[0] | o_opq) & g_in & (~o_rpl | g_rin);
 wire        g_srch  = o_gly & o_cl & g_draw & ~cb_hit & ~cl_miss;
@@ -1494,8 +1492,8 @@ wire [7:0]  up_gr   = ({8{o_gx[0]}} & up_gs & up_gd) | ({8{o_gx[1]}} & up_gs & ~
 wire [7:0]  up_px   = o_gly ? up_gr : o_bit ? {8{s_word[0]}} : s_word[7:0];
 wire        up_rd   = o_bit | ~&o_k;
 
-// drain stream length in longwords, as the X server sizes it (X:BD1BB,
-// X:BD2F4/BD344/BD353): w*h pixels at 8 (COMMAND bit 31), 1 (bit 6) or 16
+// drain stream length in longwords, as the X server sizes it:
+// w*h pixels at 8 (COMMAND bit 31), 1 (bit 6) or 16
 // bits each, rounded down
 assign      dr_w    = ext_new ? x_ext[15:0] + 16'd1  : r_xe[31:16] - r_xs[31:16] + 16'd1;
 assign      dr_h    = ext_new ? x_ext[31:16] + 16'd1 : r_ye[31:16] - r_ys[31:16] + 16'd1;
@@ -1558,7 +1556,7 @@ always @* begin
     lb_wa = rd_widx;
 end
 
-// clip list entry: {y1, x1}, {y2, x2}, pitch delta, address delta (X:B6B30-B6BAD)
+// clip list entry: {y1, x1}, {y2, x2}, pitch delta, address delta
 wire [31:0] cw_l0 = cl_a0 ? cw0[63:32] : cw0[31:0];
 wire [31:0] cw_l1 = cl_a0 ? cw1[31:0]  : cw0[63:32];
 wire [31:0] cw_l2 = cl_a0 ? cw1[63:32] : cw1[31:0];
@@ -1777,7 +1775,7 @@ always @(posedge clk) begin
                     t_s3 <= r_dloop;  t_w3 <= r_9b[15:0];
                 end
                 if (x_ttz) begin
-                    // the ALU is in a microcode overlay (X:B7EFC)
+                    // the ALU is in a microcode overlay
                     o_trap <= 1'b1;  o_pat <= 1'b1;  o_gx <= ov_hit ? ov_q[3:0] : 4'd3;
                     o_cls  <= (x_lab == 16'h2012) ? CL_TRN : (x_lab == 16'h2014) ? CL_OPQ : CL_COPY;
                     o_m3   <= {4{8'd1 << p_pl}};
@@ -1825,7 +1823,7 @@ always @(posedge clk) begin
                 else if (x_copy)
                     o_cls <= CL_COPY;
                 else if (x_ptil) begin
-                    // the server keeps the pattern aligned to 0x2208 (X:B637C)
+                    // the server keeps the pattern aligned to 0x2208
                     o_pat <= 1'b1;  o_gx <= ov_hit ? ov_q[3:0] : 4'd3;
                     o_cls <= (x_lab == 16'h2012) ? CL_TRN : (x_lab == 16'h2014) ? CL_OPQ : CL_COPY;
                     o_m3  <= {4{8'd1 << p_pl}};
@@ -1834,7 +1832,7 @@ always @(posedge clk) begin
                 end else if (x_mstp) begin
                     // source pixel (x, y) at SRCPIX + y * STRIDE high + x, drawn
                     // where the mask (0x1270, pitch 0x2274 high, plane bits
-                    // 26:24) is set; GX as at MPC 0x639C (X:C6F4A)
+                    // 26:24) is set; GX as at MPC 0x639C
                     o_msk   <= 1'b1;  o_gx <= x_tgx;  o_m3 <= {4{x_spl}};
                     o_cls   <= (x_lab == 16'h2012) ? CL_TRN : (x_lab == 16'h2014) ? CL_OPQ : CL_COPY;
                     o_mbase <= {1'b0, r_dloop[23:0]};
@@ -1854,8 +1852,8 @@ always @(posedge clk) begin
                 e_st <= E_START;
             end else if (sw81_go) begin
                 o_op <= OP_SW; o_srwait <= 1'b0;
-                // MPC 0x0391 takes the stream as a control store overlay
-                // (X:BD359): drained, no pixels written
+                // MPC 0x0391 takes the stream as a control store overlay:
+                // drained, no pixels written
                 if (r_mpc == 16'h0391) o_k <= 32'd0;
                 if (ext_new) begin
                     o_xs <= 16'd0;  o_ys <= 16'd0;
@@ -1872,7 +1870,7 @@ always @(posedge clk) begin
                 e_st    <= E_ORD;
             end
             else if (r_mpc == 16'h2147) begin
-                // W x H pixels, one row, pitch W (X:B854C)
+                // W x H pixels, one row, pitch W
                 case (r_stride[31:16])
                 16'd1:   begin p_wm <= 4'd0; p_hm <= r_xe[19:16] - 4'd1; end
                 16'd2:   begin p_wm <= 4'd1; p_hm <= r_xe[20:17] - 4'd1; end

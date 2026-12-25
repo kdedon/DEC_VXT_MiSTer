@@ -11,7 +11,7 @@
 // edges; P2.2 reads the key at the count (1 = down).  matrix bit = count.
 // An 8-bit shift register, data P2.6 shifted in MSB first on P2.7 rising,
 // copied to its outputs on P2.5 rising: [3:0] LEDs, [7:4] sound level.
-// The ROM's level table (F0 D0 C0 60 B0 A0 30 90 for volume 0-7) is
+// The levels sent for volume 0-7 (F0 D0 C0 60 B0 A0 30 90) are
 // decoded back to the LK201's beeper code (F when silent).
 `default_nettype none
 
@@ -72,11 +72,11 @@ module lk201 (
 	end
 	assign p0_i = row_ok ? ~matrix[{row, 3'b000} +: 8] : 8'hFF;
 
-	// Justification: (reg-a) P2.7, P2.5, P2.0 last clock, for the LK401 strobe edges.
+	// P2.7, P2.5, P2.0 last clock, for the LK401 strobe edges.
 	logic [2:0] p2_q;
-	// Justification: (reg-a) LK401 key counter.
+	// LK401 key counter.
 	logic [6:0] kcnt_q;
-	// Justification: (reg-a) LK401 shift register and its output latch.
+	// LK401 shift register and its output latch.
 	logic [7:0] sr_q, sro_q;
 	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin
