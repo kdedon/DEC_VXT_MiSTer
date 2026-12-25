@@ -100,7 +100,8 @@ module tb_cpu #(
 		.IO_ERR_I   (io_err),
 		.IO_IPL_I   (tb_ipl[4] ? tb_ipl : io_ipl),
 		.IO_VEC_I   (tb_vec),
-		.IO_IACK_O  (tb_iack)
+		.IO_IACK_O  (tb_iack),
+		.IO_IHOLD_O ()
 	);
 
 	// FASTMEM: a cache-hit model beside vcache, as the system's CPU port

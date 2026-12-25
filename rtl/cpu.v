@@ -194,12 +194,14 @@ module cpu #(
 	 * address or a bus error: machine check), the highest hardware
 	 * interrupt level it requests (<4> set: IPL 10 + <3:0>), the SCB
 	 * vector for that request, read when the processor takes it, and the
-	 * acknowledge pulse that follows the read.
+	 * acknowledge pulse that follows the read. IO_IHOLD_O is up while the
+	 * level taken is frozen: the system logic keeps its choice of device.
 	 */
 	input		IO_ERR_I,
 	input [4:0]	IO_IPL_I,
 	input [15:0]	IO_VEC_I,
-	output reg	IO_IACK_O
+	output reg	IO_IACK_O,
+	output		IO_IHOLD_O
 );
 
 	/*
@@ -1818,8 +1820,9 @@ initial debug = 0;
 	 */
 	reg [4:0]	intlvl_q;
 	initial intlvl_q = 5'd0;
+	assign IO_IHOLD_O = doing_intr && state != `ENDINST;
 	always @(posedge clk)
-		if (!doing_intr || state == `ENDINST)
+		if (!IO_IHOLD_O)
 			intlvl_q <= intlvl;
 	wire		intrq16;
 	wire		tx_intreq, rx_intreq;

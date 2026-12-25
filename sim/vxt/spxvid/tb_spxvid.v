@@ -37,7 +37,7 @@ module tb_spxvid;
 		.niaddr(48'h08002B000000),
 		.rdat(rdat), .ack(ack), .mem_ident(), .m_stb(m_stb), .m_we(), .m_adr(), .m_pre(),
 		.m_wdat(), .m_sel(), .m_rdat(32'd0), .m_ack(m_ack), .io_err(), .io_ipl(), .io_vec(),
-		.io_iack(1'b0), .cfg_nospx(1'b0), .spx_mon(3'd0), .spx_grey(1'b0), .spx_speed(2'd2),
+		.io_iack(1'b0), .io_ihold(1'b0), .cfg_nospx(1'b0), .spx_mon(3'd0), .spx_grey(1'b0), .spx_speed(2'd2),
 		.cfg_gfx(1'b1), .cfg_test(1'b0), .cfg_b3(1'b0), .cfg_b0(1'b0), .simm_cfg(6'd0),
 		.mfb_id(4'd1), .leds(), .nv_addr(13'd0), .nv_we(1'b0), .nv_din(8'd0), .nv_dout(),
 		.nv_cpu_wr(), .rxd(4'hF), .txd(), .con_hold(1'b0), .tx_valid(), .tx_data(), .tx_last(), .tx_ready(1'b1),

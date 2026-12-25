@@ -258,6 +258,16 @@ int main(int argc, char **argv) {
 	CHECK(d->sgec_iack && !d->qsc_iack, "iack to sgec");
 	d->io_iack = 0; d->qsc_irq = 0; d->sgec_irq = 0; d->eval();
 	CHECK(d->io_ipl == 0, "no request");
+	// the SGEC goes above the QSC after the CPU took the QSC's level 14
+	d->qsc_irq = 1; tick(); tick();
+	d->io_ihold = 1; d->sgec_irq = 1; d->sgec_ipl = 1; tick(); tick();
+	CHECK(d->io_ipl == 0x15, "sgec requests 15");
+	CHECK(d->io_vec == 0x200, "held: qsc vector %X", d->io_vec);
+	d->io_iack = 1; d->eval();
+	CHECK(d->qsc_iack && !d->sgec_iack, "held: iack to qsc");
+	d->io_iack = 0; d->qsc_irq = 0; tick(); d->io_ihold = 0; d->eval();
+	CHECK(d->io_ipl == 0x15 && d->io_vec == 0x2A0, "released: sgec");
+	d->sgec_irq = 0; tick(); tick();
 
 	printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
 	delete d;

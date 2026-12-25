@@ -124,6 +124,7 @@ module vax_core #(
 	wire  [4:0] io_ipl;
 	wire [15:0] io_vec;
 	wire        io_iack;
+	wire        io_ihold;
 	wire        tto_tx;
 	wire [31:0] cpu_addr, cpu_wdata, cpu_rdata;
 	wire        cpu_write, cpu_stb, cpu_ack;
@@ -189,7 +190,8 @@ module vax_core #(
 		.IO_ERR_I   (io_err),
 		.IO_IPL_I   (io_ipl),
 		.IO_VEC_I   (io_vec),
-		.IO_IACK_O  (io_iack)
+		.IO_IACK_O  (io_iack),
+		.IO_IHOLD_O (io_ihold)
 	);
 
 	/*
@@ -359,6 +361,7 @@ module vax_core #(
 		.io_ipl   (io_ipl),
 		.io_vec   (io_vec),
 		.io_iack  (io_iack),
+		.io_ihold (io_ihold),
 
 		.cfg_nospx(cfg_nospx),
 		.spx_mon  (spx_mon),

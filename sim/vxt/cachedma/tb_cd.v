@@ -135,7 +135,7 @@ module tb_cd (
 		.rdat(io_rdat), .ack(io_ack), .mem_ident(mem_ident),
 		.m_stb(mem_stb), .m_we(mem_we), .m_adr(mem_adr), .m_pre(mem_pre),
 		.m_wdat(mem_wdat), .m_sel(mem_sel), .m_rdat(mem_rdat), .m_ack(mem_ack),
-		.io_err(), .io_ipl(), .io_vec(), .io_iack(1'b0),
+		.io_err(), .io_ipl(), .io_vec(), .io_iack(1'b0), .io_ihold(1'b0),
 		.cfg_nospx(1'b1), .spx_mon(3'd0), .spx_grey(1'b0), .spx_speed(2'd0),
 		.cfg_gfx(1'b1), .cfg_test(1'b0), .cfg_b3(1'b0), .cfg_b0(1'b0),
 		.simm_cfg(6'd0), .mfb_id(4'd0), .leds(),

@@ -154,6 +154,7 @@ module vxt_sysmap #(
 	output wire  [4:0] io_ipl,
 	output wire [15:0] io_vec,
 	input  wire        io_iack,
+	input  wire        io_ihold,       // CPU: level taken, keep the device
 
 	// system registers
 	input  wire        cfg_nospx,      // configuration <7>: no SPX (mfb)
@@ -557,10 +558,19 @@ module vxt_sysmap #(
 
 	// ---------------------------------------------------- interrupts
 	// The highest level wins; at the same level the QSC goes first. The
-	// device chosen is held from the vector read to the acknowledge.
+	// device chosen is held from when the CPU takes the level to the
+	// acknowledge. The CPU registers io_ipl before choosing, so the choice
+	// kept is the one a clock older, made with the level it took.
 	wire [4:0] sgec_lvl = { 3'b101, sgec_ipl } ;   // 14..17
-	wire       pick_sgec = sgec_irq && (!qsc_irq || sgec_ipl != 2'd0);
-	assign io_ipl  = pick_sgec ? sgec_lvl : qsc_irq ? 5'h14 : 5'h00;
+	wire       pick_now = sgec_irq && (!qsc_irq || sgec_ipl != 2'd0);
+	reg        pick_d = 1'b0, pick_q = 1'b0;
+	always @(posedge clk) begin
+		pick_d <= pick_now;
+		if (!io_ihold)
+			pick_q <= pick_d;
+	end
+	wire       pick_sgec = io_ihold ? pick_q : pick_now;
+	assign io_ipl  = pick_now ? sgec_lvl : qsc_irq ? 5'h14 : 5'h00;
 	assign io_vec  = pick_sgec ? sgec_ivec : { 6'd0, qsc_ivec, 2'b00 };
 	assign qsc_iack  = io_iack && !pick_sgec;
 	assign sgec_iack = io_iack && pick_sgec;

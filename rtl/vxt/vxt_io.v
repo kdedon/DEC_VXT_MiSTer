@@ -94,6 +94,7 @@ module vxt_io #(
 	output wire  [4:0] io_ipl,
 	output wire [15:0] io_vec,
 	input  wire        io_iack,
+	input  wire        io_ihold,       // CPU: level taken, keep the device
 
 	// configuration
 	input  wire        cfg_nospx,      // configuration <7>: no SPX
@@ -308,6 +309,7 @@ module vxt_io #(
 		.sgec_irq(sgec_irq), .sgec_ivec(sgec_ivec), .sgec_ipl(sgec_ipl),
 		.sgec_iack(sgec_iack),
 		.io_ipl(io_ipl), .io_vec(io_vec), .io_iack(io_iack),
+		.io_ihold(io_ihold),
 		.cfg_nospx(cfg_nospx), .cfg_b65(2'b10), .cfg_b4(1'b0), .cfg_b3(cfg_b3),
 		.cfg_test(cfg_test), .cfg_gfx(cfg_gfx), .cfg_b0(cfg_b0),
 		.simm_cfg(simm_cfg),
