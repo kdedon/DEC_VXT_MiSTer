@@ -121,9 +121,9 @@ module tb_spxscroll;
 		bus(1, SP + 32'h1FC, 32'h0000201A);
 		$display("MPC write took %0d clk", cyc - c0);
 		repeat (40) @(posedge clk);
-		$display("latched: dst %08x src %08x stride %08x dloop %08x cmd %08x o_dp %x o_sp %x o_sbase %x o_cls %0d",
+		$display("latched: dst %08x src %08x stride %08x dloop %08x cmd %08x o_dp %x o_sbase %x o_cls %0d",
 			io.g_eng.engine.r_dst, io.g_eng.engine.r_src, io.g_eng.engine.r_stride, io.g_eng.engine.r_dloop,
-			io.g_eng.engine.r_cmd, io.g_eng.engine.o_dp, io.g_eng.engine.o_sp, io.g_eng.engine.o_sbase, io.g_eng.engine.o_cls);
+			io.g_eng.engine.r_cmd, io.g_eng.engine.o_dp, io.g_eng.engine.o_sbase, io.g_eng.engine.o_cls);
 		c0 = cyc;
 		bus(0, TBC + 32'h18, 0);
 		$display("status read took %0d clk, value %08x", cyc - c0, q);

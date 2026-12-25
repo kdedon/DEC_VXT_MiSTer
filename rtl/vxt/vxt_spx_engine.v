@@ -268,9 +268,6 @@
 //     entry's offset.  Output FIFOs (CSR direction bit) are left to the host.
 //   * All four FIFOs have memory (0x39B20000 + 0x8000 k).
 //   * TBC CMD reads 0.
-//   * LEGO table: on lego, lg_n Bt459 bus cycles are read from the frame
-//     buffer at pixel lg_adr and given out on iw_*.  An entry is bit 0 of 16
-//     pixels, first pixel in bit 0: <9:8> the Bt459 port, <7:0> the data.
 //   * Streams 0x201F / 0x201E wait for the stream command and use the FIFO
 //     the CMD input / output select names.
 //   * A packet for CMD with bit 30 or 31 does what the VXT's 0x39200004
@@ -287,7 +284,7 @@ module vxt_spx_engine #(
     parameter [11:0] DONE_MIN        = 12'd256, // min clocks from MPC to done
     parameter        UNKNOWN_DONE    = 1,
     parameter        FIFO_EMPTY_BITS = 1,
-    parameter        SPX_DEBUG       = 0,       // debug registers at 0x39B0FF00
+    parameter        SPX_DEBUG       = 0,       // debug registers at 0x39BF0000 and 0x39B0FF00
     parameter        LCSPX           = 0,       // VAXstation 4000 LCSPX board (see header)
     parameter [16:0] VEC_COST20      = 17'd70856, // vector setup, 1/1250 pixel units, speed 0
     parameter [16:0] VEC_COST25      = 17'd66215  // vector setup, 1/1250 pixel units, speed 1
@@ -307,13 +304,6 @@ module vxt_spx_engine #(
 
     input  wire        tick,            // frame tick (vblank start)
     input  wire        vbs,             // vertical blank start: sets interrupt status <3>
-    input  wire        lego,            // play the LEGO table (LCSPX)
-    input  wire [21:0] lg_adr,
-    input  wire [10:0] lg_n,
-    output reg         iw_req,          // Bt459 write cycle, held until iw_ack
-    output reg  [1:0]  iw_port,
-    output reg  [7:0]  iw_d,
-    input  wire        iw_ack,
     input  wire [1:0]  speed,           // 0: VXT 20 MHz, 1: LCSPX 25 MHz, 2/3: unthrottled
 
     input  wire        fb_busy,
@@ -423,8 +413,10 @@ reg  [31:0] scn_q, tbc_q;
 reg  [31:0] d_hdr;
 reg  [31:0] d_val;
 wire        host_rw = h_start & wr & (a_scn | a_tbc) & ~a_dgl;
-// command window write: the address entry now, the data on the next clock
+// command window write: the address entry now, the data on the next clock.
+// A full FIFO loses the write and sets its error bit.
 reg  [15:0] f_cnt [0:3];
+wire        w_lost  = h_start & wr & a_win & (f_cnt[addr[23:22]] <  16'd8);
 wire        w_p1    = h_start & wr & a_win & (f_cnt[addr[23:22]] >= 16'd8);
 reg         w_p2;
 always @(posedge clk) w_p2 <= ~reset & w_p1;
@@ -930,8 +922,7 @@ localparam [5:0] E_LATCH = 6'd1,  E_START = 6'd2,  E_ROW  = 6'd3,  E_ROW2 = 6'd4
                  E_CLB   = 6'd43, E_LCS0 = 6'd44, E_LCS1 = 6'd45, E_CLW0 = 6'd46,
                  E_CLW1  = 6'd47, E_CLW2 = 6'd48, E_CLW3 = 6'd49, E_CLW4 = 6'd50,
                  E_LCS2  = 6'd51, E_LCS3 = 6'd52, E_CBS0 = 6'd53, E_CBS1 = 6'd54,
-                 E_CBS2  = 6'd55, E_LGR  = 6'd56, E_LGD  = 6'd57, E_LGS = 6'd58,
-                 E_PLD   = 6'd59;
+                 E_CBS2  = 6'd55, E_PLD  = 6'd56;
 
 localparam [2:0] OP_RECT = 3'd0, OP_SW = 3'd2, OP_SR = 3'd3, OP_LINE = 3'd4;
 localparam [1:0] CL_FILL = 2'd0, CL_COPY = 2'd1, CL_TRN = 2'd2, CL_OPQ = 2'd3;
@@ -998,18 +989,10 @@ reg  [31:0] o_cmin, o_cmax;  // the clip as the op started (the host may set the
 reg  [15:0] o_tx, o_ty;
 reg         ext_new;        // 0x300 written after XS..YE: uploads use 0x330 / 0x300
 reg  [15:0] o_xs, o_ys, o_xe16, o_ye16;
-reg  [24:0] o_dp, o_sp;
+reg  [24:0] o_dp;
 reg  [15:0] o_dpitch;
 reg  [31:0] o_fg, o_bg, o_m3, o_k;
 reg  [31:0] o_rk;           // planes of the destination the function sees
-reg         lg_pend;
-reg  [21:0] lg_pa;          // the entry's first pixel
-reg  [10:0] lg_left;
-reg  [23:0] lg_s;           // bit 0 of the 24 pixels read
-reg  [1:0]  lg_k;
-reg  [2:0]  lg_sh;
-wire [7:0]  lg_b = {fb_dout[56], fb_dout[48], fb_dout[40], fb_dout[32],
-                    fb_dout[24], fb_dout[16], fb_dout[8],  fb_dout[0]};
 reg  [3:0]  o_gx;
 reg  [7:0]  o_rm;
 // Justification: rectangle / trapezoid walk state.
@@ -1106,7 +1089,6 @@ wire signed [34:0] mx_p = mx_a * mx_b;      // expect: 1 DSP
 
 // row parameters
 reg  [7:0]  w_n;
-reg  [2:0]  w_do, w_so;
 reg  [2:0]  w_t;
 reg         w_neg;
 reg  [7:0]  w_lobe, w_hibe;
@@ -1614,9 +1596,6 @@ always @* begin
         E_GRD: begin fb_rd = 1'b1; fb_addr = g_ra[24:3]; end
         E_ORD: begin fb_rd = 1'b1; fb_addr = {1'b0, ov_ra[23:3]}; end
         E_LRD: begin fb_rd = 1'b1; fb_addr = wc_a; end
-        E_LGR: if (lg_left != 11'd0 && !(cpu_req && !cpu_done)) begin
-            fb_rd = 1'b1; fb_addr = {3'd0, lg_pa[21:3]}; fb_burstcnt = 8'd3;
-        end
         default: ;
     endcase
 end
@@ -1627,7 +1606,6 @@ always @(posedge clk) begin
         e_st <= E_IDLE; e_ret <= E_IDLE; mpc_go <= 1'b0; sw81_go <= 1'b0; x_go <= 1'b0; x_run <= 1'b0; p_ld <= 1'b0; o_drain <= 1'b0;
         x_lin <= 1'b0; o_xl <= 1'b0; o_dsh <= 1'b0; l_phr <= 1'b0; l_ph <= 5'd0;
         dr_left <= 32'd0; o_up <= 1'b0; o_bit <= 1'b0; rd1_go <= 1'b0; o_f1 <= 1'b0;
-        lg_pend <= 1'b0; iw_req <= 1'b0;
         g_go <= 1'b0; o_gly <= 1'b0; g_x <= 16'd0; g_dx <= 16'd0;
         gl_n <= 9'd0; rp_on <= 1'b0; rp_st <= 1'b0; rp_ok <= 1'b0; g_xt <= 1'b0; gl_we <= 1'b0; rp_idx <= 9'd0; ov_we <= 1'b0; ov_ld <= 1'b0; ov_tl <= 2'd0;
         cpu_done <= 1'b0; cpu_rd <= 32'd0; pc_deb <= 20'sd0;
@@ -1687,11 +1665,6 @@ always @(posedge clk) begin
             o_rcl <= 1'b0;
             if (cpu_req && !cpu_done) begin
                 e_ret <= E_IDLE; e_st <= E_CPU;
-            end else if (lg_pend) begin
-                lg_pend <= 1'b0;
-                lg_pa   <= lg_adr;
-                lg_left <= lg_n;
-                e_st    <= E_LGR;
             end else if (cl_go) begin
                 // clip list: read the first CL_CK entries into lb_src
                 cl_go  <= 1'b0;  cl_ld <= 1'b1;  cl_n <= 10'd0;  cl_e <= 7'd0;  cl_t <= 11'd0;
@@ -1759,7 +1732,6 @@ always @(posedge clk) begin
             o_xs     <= r_xs[31:16];  o_ys   <= r_ys[31:16];
             o_xe16   <= r_xe[31:16];  o_ye16 <= r_ye[31:16];
             o_dp     <= {1'b0, r_dst[23:0]};
-            o_sp     <= {1'b0, r_src[23:0]};
             o_dpitch <= r_stride[15:0];
             o_fg     <= r_fg;  o_bg <= r_bg;  o_m3 <= r_main3;  o_gx <= dl_gx;
             o_k      <= (r_cmd[17] ? r_sm : 32'hFFFFFFFF) & (r_cmd[24] ? r_dm : 32'hFFFFFFFF);
@@ -2053,8 +2025,6 @@ always @(posedge clk) begin
 
         E_ROW2: begin
             w_n    <= g_n;
-            w_do   <= o_drow[2:0];
-            w_so   <= o_srow[2:0];
             w_t    <= g_sh[2:0];
             w_neg  <= g_sh[3];
             w_lobe <= 8'hFF << o_drow[2:0];
@@ -2600,41 +2570,8 @@ always @(posedge clk) begin
             end
         end
 
-        // ---------------- LEGO table: three beats hold an entry's 16 pixels
-        E_LGR: begin
-            lg_k <= 2'd0;
-            if (cpu_req && !cpu_done) begin
-                e_ret <= E_LGR; e_st <= E_CPU;
-            end else if (lg_left == 11'd0)
-                e_st <= E_IDLE;
-            else if (fb_free)
-                e_st <= E_LGD;
-        end
-
-        E_LGD: if (fb_dout_ready) begin
-            lg_s  <= {lg_b, lg_s[23:8]};
-            lg_k  <= lg_k + 2'd1;
-            lg_sh <= lg_pa[2:0];
-            if (lg_k == 2'd2) e_st <= E_LGS;
-        end
-
-        // shift down to the first pixel, then hand the entry to the Bt459
-        E_LGS: if (lg_sh != 3'd0) begin
-            lg_s  <= {1'b0, lg_s[23:1]};
-            lg_sh <= lg_sh - 3'd1;
-        end else if (!iw_req) begin
-            iw_req  <= 1'b1;
-            iw_port <= lg_s[9:8];
-            iw_d    <= lg_s[7:0];
-            lg_pa   <= lg_pa + 22'd16;
-            lg_left <= lg_left - 11'd1;
-            e_st    <= E_LGR;
-        end
-
         default: e_st <= E_IDLE;
         endcase
-        if (iw_ack) iw_req <= 1'b0;
-        if (lego && LCSPX != 0) lg_pend <= 1'b1;
         if (g_eb) g_dx <= x_d[15:0];
         if (cl_w) cl_go <= 1'b1;
     end
@@ -2659,6 +2596,7 @@ end
 // them all the time would keep an interrupt up that its handler has cleared.
 reg [31:0] tick_bits, lev_q, lev_qq;
 wire [31:0] lev_ev = lev_q & ~lev_qq & 32'h0033_3300;
+wire [31:0] w_err  = {31'd0, w_lost} << {3'd2 + {1'b0, addr[23:22]}, 2'b11};
 // CSR <11>, stream running: until the stream is done or given up, or a FIFO
 // reset finds none
 wire       st_run = (o_op[1] & (e_st != E_IDLE)) | sw81_go | rd1_go;
@@ -2685,9 +2623,10 @@ always @(posedge clk) begin
         if (rw_t && rw_rg == 8'h01)      csr <= csr_cmd;
         if (st_end && !(rw_t && rw_rg == 8'h01 && |rw_w[31:30])) csr[11] <= 1'b0;
         if (rw_t && rw_rg == 8'h05)      cp_int_mask <= rw_d;
-        cp_int <= (cp_int & ~((rw_t && rw_rg == 8'h06) ? rw_w : 32'd0))
+        cp_int <= (cp_int & ~((rw_t && rw_rg == 8'h06) ? rw_w : 32'd0)) | w_err
                 | (tick ? tick_bits : 32'd0) | lev_ev | (op_done ? 32'd2 : 32'd0) | (vbs ? 32'd8 : 32'd0);
-        if (rw_t && rw_rg == 8'h40)      tbc_timing <= rw_d;
+        if (LCSPX != 0)                  tbc_timing <= 32'd0;
+        else if (rw_t && rw_rg == 8'h40) tbc_timing <= rw_d;
         else if (h_rd0 && a_tbc && a_rg == 8'h40) tbc_timing <= tbc_timing ^ 32'h0001_4000;
         // bit 8 means idle: an MPC write clears it, and it is not set while another op is queued
         st_done  <= (st_done & ~(rw_eng && rw_rg == 8'h40 && rw_w[8]) & ~mpc_wr)
@@ -2712,7 +2651,7 @@ reg  [2:0]  cap_why;
 reg         cap_wr;
 reg  [5:0]  cap_est;
 always @(posedge clk)
-    if (reset) begin
+    if (reset || SPX_DEBUG == 0) begin
         h_max <= 16'd0; cap_n <= 16'd0;
     end else begin
         if (h_wait > h_max) h_max <= h_wait;
@@ -2725,7 +2664,7 @@ reg [31:0] r81_last;             // last value written to 0x39200004
 wire       unk_reg_w = host_rw & a_scn & (a_pg >= 4'd4) & ~cl_w;
 wire       dbg_clr   = h_start & wr & a_dbg & (addr[3:2] == 2'd0);
 always @(posedge clk) begin
-    if (reset) begin
+    if (reset || SPX_DEBUG == 0) begin
         unk_mpc_s <= 1'b0; unk_reg_s <= 1'b0; unk_mpc_last <= 16'd0;
         unk_mpc_n <= 16'd0; unk_reg_n <= 16'd0; unk_reg_last <= 23'd0;
         dbg_unk_reg <= 1'b0; dbg_reg_addr <= 23'd0;
@@ -2801,8 +2740,8 @@ always @* begin
             rd_mux = tbc_q;
             if (h_a[9:2] == 8'h00) rd_mux = csr;
             if (h_a[9:2] == 8'h06) rd_mux = cp_int;
-            if (h_a[9:2] == 8'h40) rd_mux = tbc_timing;
-            if (h_a[9:2] == 8'h48) rd_mux = {29'd0, h_ltrr};
+            if (LCSPX == 0 && h_a[9:2] == 8'h40) rd_mux = tbc_timing;
+            if (LCSPX == 0 && h_a[9:2] == 8'h48) rd_mux = {29'd0, h_ltrr};
             if ((h_a[9:8] == 2'd0) && (h_a[7:5] >= 3'd2) && (h_a[7:5] <= 3'd5)) begin
                 case (h_a[4:2])
                     3'd0: rd_mux = h_getok ? fq : 32'd0;
@@ -2831,7 +2770,7 @@ always @* begin
             endcase
         end
         HC_FRAM: rd_mux = fq;
-        HC_ROM:  rd_mux = 32'hC000_0202;
+        HC_ROM:  if (LCSPX == 0) rd_mux = 32'hC000_0202;
         HC_DBG: case (h_a[3:2])
             2'd0: rd_mux = {30'd0, unk_reg_s, unk_mpc_s};
             2'd1: rd_mux = {16'd0, unk_mpc_last};
@@ -2860,7 +2799,7 @@ always @(posedge clk) begin
             h_getok <= ev_hget;
             h_dg    <= {a_dgb, a_dg & (addr[15:12] == 4'hA), a_dgl};
             h_ltrr  <= ltrr;
-            if (!wr && a_tbc && a_rg == 8'h48) ltrr <= (ltrr == 3'd4) ? 3'd0 : ltrr + 3'd1;
+            if (LCSPX == 0 && !wr && a_tbc && a_rg == 8'h48) ltrr <= (ltrr == 3'd4) ? 3'd0 : ltrr + 3'd1;
         end else if (h_busy) begin
             if (h_cls != HC_FB) begin
                 rdata  <= h_wr ? 32'd0 : rd_mux;

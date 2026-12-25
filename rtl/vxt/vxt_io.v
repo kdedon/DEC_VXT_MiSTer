@@ -618,8 +618,6 @@ module vxt_io #(
 			.clk(clk), .reset(rst),
 			.sel(x_sel), .wr(x_wr), .addr(x_addr), .be(x_be), .wdata(x_wd),
 			.rdata(x_rd), .ack(x_ack), .hcap(pw_v), .irq(spx_irq), .tick(tick), .vbs(1'b0),
-			.lego(1'b0), .lg_adr(22'd0), .lg_n(11'd0),
-			.iw_req(), .iw_port(), .iw_d(), .iw_ack(1'b0),
 			.speed(spx_speed), .fb_busy(ef_busy), .fb_burstcnt(ef_bc), .fb_addr(ef_addr22),
 			.fb_dout(ef_dout), .fb_dout_ready(ef_rdy), .fb_rd(ef_rd),
 			.fb_din(ef_din), .fb_be(ef_be), .fb_we(ef_we),
