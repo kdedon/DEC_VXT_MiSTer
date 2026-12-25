@@ -2624,7 +2624,7 @@ always @(posedge clk) begin
         if (st_end && !(rw_t && rw_rg == 8'h01 && |rw_w[31:30])) csr[11] <= 1'b0;
         if (rw_t && rw_rg == 8'h05)      cp_int_mask <= rw_d;
         cp_int <= (cp_int & ~((rw_t && rw_rg == 8'h06) ? rw_w : 32'd0)) | w_err
-                | (tick ? tick_bits : 32'd0) | lev_ev | (op_done ? 32'd2 : 32'd0) | (vbs ? 32'd8 : 32'd0);
+                | (tick ? tick_bits : 32'd0) | lev_ev | (op_done ? 32'd3 : 32'd0) | (vbs ? 32'd8 : 32'd0);
         if (LCSPX != 0)                  tbc_timing <= 32'd0;
         else if (rw_t && rw_rg == 8'h40) tbc_timing <= rw_d;
         else if (h_rd0 && a_tbc && a_rg == 8'h40) tbc_timing <= tbc_timing ^ 32'h0001_4000;
