@@ -6,6 +6,8 @@
 //       [+trace_en] [+trace_test] [+type=STR] [+net=DIR[,NAME=FILE...]] [+dump=file]
 //       [+spx=1|2 +spxrom=<VXT_SPX.bin>] [+spxspeed=0..2] [+spxlog] [+pcwatch=A]
 //       [+kbdrom=<23-LK401.BIN>] [+junk_ms=N] [+sglog] [+netsave] [+lose=N]
+//       [+fwlo=<23-249E8.e35>] [+fwhi=<23-250E8.e36>] [+fwexp=FILE [+fwheld]]
+//   (+rom=- sends no boot ROM)
 //
 // +type: typed on channel A (with a CR) at the first ">>>" (prompt
 // detection then rearms). +net: enables the network ring and plays Main's
@@ -22,6 +24,10 @@
 // +spx selects the SPX board (1 colour, 2 greyscale); its option ROM is
 // downloaded as boot1.rom (index 0x40). +kbdrom: the LK401 ROM, as
 // boot2.rom (index 0x80). Missing ROMs are sent empty so the CPU starts.
+// +fwlo/+fwhi: the boot ROM's EPROM dumps, sent before the ROM as Main
+// sends remembered OSD picks (index 4, 5). +fwexp: once the CPU leaves
+// reset (or 50 ms after the downloads with +fwheld, which expects it held)
+// the boot ROM image in SDRAM must equal FILE; prints FWCHECK PASS/FAIL.
 
 #include <cstdio>
 #include <cstdlib>
@@ -369,6 +375,35 @@ static void ddr_step(Vtb_vxt *t) {
 	}
 }
 
+static std::vector<uint8_t> read_file(const char *fn) {
+	std::vector<uint8_t> v;
+	FILE *f = fopen(fn, "rb");
+	if (!f) { perror(fn); exit(1); }
+	int c;
+	while ((c = fgetc(f)) != EOF) v.push_back((uint8_t)c);
+	fclose(f);
+	return v;
+}
+
+static void download(int idx, const std::vector<uint8_t> &d) {
+	for (int i = 0; i < 16; i++) tick();
+	tb->ioctl_index = idx;
+	tb->ioctl_download = 1;
+	for (int i = 0; i < 4; i++) tick();
+	for (size_t i = 0; i < d.size(); i++) {
+		while (tb->ioctl_wait) tick();
+		tb->ioctl_addr = i;
+		tb->ioctl_dout = d[i];
+		tb->ioctl_wr = 1; tick();
+		tb->ioctl_wr = 0; tick();
+	}
+	while (tb->ioctl_wait) tick();
+	tick();
+	tb->ioctl_download = 0;
+	for (int i = 0; i < 16; i++) tick();
+	printf("[%llu] index %d loaded (%zu bytes)\n", (unsigned long long)cycles, idx, d.size());
+}
+
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
 	setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -378,7 +413,7 @@ int main(int argc, char **argv) {
 	const char *rom = plus("rom");
 	if (!rom) { fprintf(stderr, "+rom=<file> needed\n"); return 1; }
 	std::vector<uint8_t> img;
-	{
+	if (strcmp(rom, "-")) {
 		FILE *f = fopen(rom, "rb");
 		if (!f) { perror(rom); return 1; }
 		int c;
@@ -485,10 +520,12 @@ int main(int argc, char **argv) {
 	       tb->gfx_console ? ", graphics console" : "",
 	       tb->full_test ? ", full self-test" : "");
 
+	if (plus("fwlo")) download(4, read_file(plus("fwlo")));
+	if (plus("fwhi")) download(5, read_file(plus("fwhi")));
 	// the ROM, as Main sends boot.rom: index 0, a byte per ioctl_wr
-	// (+ldidx=0x41: as an MGL or OSD load of a .bin)
+	// (+ldidx=0x41: as an MGL or OSD load of a .bin; +rom=-: none)
 	tb->ioctl_index = plus("ldidx") ? strtoul(plus("ldidx"), 0, 0) : 0;
-	tb->ioctl_download = 1;
+	tb->ioctl_download = !img.empty();
 	for (int i = 0; i < 4; i++) tick();
 	for (size_t i = 0; i < img.size(); i++) {
 		for (uint64_t w = 0; tb->ioctl_wait; w++) {
@@ -572,6 +609,22 @@ int main(int argc, char **argv) {
 	}
 	tb->rst_sys = 0;
 	fflush(stdout);
+	if (plus("fwexp")) {
+		std::vector<uint8_t> exp = read_file(plus("fwexp"));
+		bool held = plus("fwheld") != nullptr;
+		uint64_t end = cycles + 50 * 50000;
+		while (R->tb_vxt__DOT__sys__DOT__rst_cpu && cycles < end) tick();
+		bool run = !R->tb_vxt__DOT__sys__DOT__rst_cpu;
+		size_t bad = 0, first = 0;
+		for (size_t k = 0; k < exp.size(); k++) {
+			uint16_t w = R->tb_vxt__DOT__sdram__DOT__mem[0xE00000 + k / 2];
+			if ((uint8_t)(w >> (8 * (k & 1))) != exp[k] && !bad++) first = k;
+		}
+		printf("CPU %s; %zu of %zu ROM bytes differ", run ? "running" : "held", bad, exp.size());
+		if (bad) printf(" (first at 0x%zx)", first);
+		printf("\nFWCHECK %s\n", (run != held && !bad) ? "PASS" : "FAIL");
+		return (run != held && !bad) ? 0 : 1;
+	}
 #ifdef SAVABLE
 run:
 #endif

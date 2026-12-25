@@ -9,7 +9,8 @@
 //                 boot1.rom (index 0x40) or OSD "Load SPX ROM" (index 2):
 //                 the 128 KB SPX option ROM (16 bits a longword);
 //                 boot2.rom (index 0x80) or OSD "Load Keyboard ROM" (index
-//                 3): the 4 KB LK401 ROM
+//                 3): the 4 KB LK401 ROM; OSD index 4 / 5: the boot ROM's
+//                 low / high word EPROM dump (128 KB each)
 //    DDRAM        vxt_ddr_arb: the SPX frame buffer first, then netring,
 //                 then vtnet
 //    NVR image    hps_io block device 0: read when mounted, written by
@@ -174,10 +175,19 @@ module vax_system #(
 	// ioctl_index 0 (boot.rom) or 1 (OSD): bytes to the ROM image;
 	// 0x40 (boot1.rom) or 2 (OSD): to the SPX option ROM image. An OSD or
 	// MGL load carries the file's extension number in <7:6> (.BIN: 1).
+	// 4 / 5: one EPROM of the boot ROM, its words to <15:0> / <31:16> of
+	// each longword. Main sends these before boot.rom, which then leaves
+	// the halves they loaded alone until an OSD Load ROM.
 	localparam [24:0] SPXROM_BA = 25'h1C40000;
+	reg   [1:0] fw_mask;        // {high, low} halves loaded from a dump
+	reg   [1:0] fw_need;        // halves still due after one was loaded
 	wire        ldr_spx = ioctl_index[7:0] == 8'h40 || ioctl_index[5:0] == 6'd2;
-	wire        ldr_rom = ioctl_index[7:0] == 8'h00 || ioctl_index[5:0] == 6'd1;
-	wire        ldr_go = ioctl_download && (ldr_rom || ldr_spx);
+	wire        ldr_boot0 = ioctl_index[7:0] == 8'h00;
+	wire        ldr_osd = ioctl_index[5:0] == 6'd1;
+	wire        ldr_rom = ldr_boot0 || ldr_osd;
+	wire        ldr_lo  = ioctl_index[5:0] == 6'd4;
+	wire        ldr_hi  = ioctl_index[5:0] == 6'd5;
+	wire        ldr_go = ioctl_download && (ldr_rom || ldr_spx || ldr_lo || ldr_hi);
 	reg         ldr_stb, ldr_busy, rom_ok, ldr_go_d;
 	reg  [22:0] ldr_adr;
 	reg   [3:0] ldr_sel;
@@ -185,7 +195,9 @@ module vax_system #(
 	// SPX ROM byte k at SPXROM_BA + (k >> 1) * 4 + (k & 1): word i in <15:0>
 	// of longword i, as the CPU sees it, so the cache index bits match
 	wire [24:0] ldr_byte_addr = ldr_spx ? SPXROM_BA + {7'd0, ioctl_addr[16:1], 1'b0, ioctl_addr[0]} :
+	                            (ldr_lo || ldr_hi) ? ROM_BA + {7'd0, ioctl_addr[16:1], ldr_hi, ioctl_addr[0]} :
 	                                      ROM_BA + {7'd0, ioctl_addr[17:0]};
+	wire        ldr_skip = ldr_boot0 && fw_mask[ioctl_addr[1]];
 	reg         ldr_boot;       // a boot ROM has been downloaded
 	// a real VXT has all its ROMs at power-up: the CPU waits for the
 	// option and keyboard ROMs too, or one loaded later restarts it, and
@@ -195,7 +207,7 @@ module vax_system #(
 
 	initial begin
 		ldr_stb = 1'b0; ldr_busy = 1'b0; rom_ok = 1'b0; ldr_go_d = 1'b0;
-		ldr_boot = 1'b0;
+		ldr_boot = 1'b0; fw_mask = 2'b00; fw_need = 2'b00;
 		dl_d = 1'b0; dl_spx = 1'b0; dl_kbd = 1'b0; spx_ok = 1'b0; kbd_ok = 1'b0;
 	end
 
@@ -217,13 +229,24 @@ module vax_system #(
 		end
 		if (ldr_go && !ldr_spx)
 			ldr_boot <= 1'b1;
+		// the CPU waits for the other half, so two versions never mix
+		if (ldr_go && !ldr_go_d) begin
+			if (ldr_lo || ldr_hi) begin
+				fw_mask <= fw_mask | {ldr_hi, ldr_lo};
+				fw_need <= (fw_need == 2'b00 ? 2'b11 : fw_need) & ~{ldr_hi, ldr_lo};
+			end else if (ldr_osd) begin
+				fw_mask <= 2'b00;
+				fw_need <= 2'b00;
+			end else if (ldr_boot0)
+				fw_need <= fw_need & fw_mask;
+		end
 		if (ldr_go_d && !ldr_go && ldr_boot)
 			rom_ok <= 1'b1;
 		if (ldr_stb && dma_done) begin
 			ldr_stb  <= 1'b0;
 			ldr_busy <= 1'b0;
 		end
-		if (ldr_go && ioctl_wr && !st_hold &&
+		if (ldr_go && ioctl_wr && !st_hold && !ldr_skip &&
 		    (!ldr_busy || (ldr_stb && dma_done))) begin
 			ldr_adr  <= ldr_byte_addr[24:2];
 			ldr_sel  <= 4'b0001 << ldr_byte_addr[1:0];
@@ -365,7 +388,7 @@ module vax_system #(
 	// the CPU after it, as a ROM download does
 	wire nv_rest;
 	wire rst_pre = rst_mem | rst_sys | ~mem_ready | dma_en | ~rom_ok | nv_rest |
-	               ~(spx_ok | ~SPX_ROM_REQ[0]) | ~kbd_ok;
+	               ~(spx_ok | ~SPX_ROM_REQ[0]) | ~kbd_ok | (|fw_need);
 	reg  rst_cpu;
 	initial rst_cpu = 1'b1;
 	always @(posedge clk) begin

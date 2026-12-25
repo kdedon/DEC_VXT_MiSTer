@@ -100,6 +100,12 @@ python3 -c "a=open('23-249E8.e35','rb').read();b=open('23-250E8.e36','rb').read(
 Put `boot0.rom` in `games/VXT2000/`; it loads with the core. It can also
 be loaded with OSD **Load ROM**.
 
+The two dumps can also be loaded as they are, with OSD **BIOS** >
+**Firmware Low** and **Firmware High**. MiSTer remembers them and loads
+them at core start; each replaces its half of `boot0.rom`, and **Load
+ROM** still overrides both. After loading one half, the CPU waits for the
+other.
+
 The CPU starts once all three ROMs (boot, SPX and keyboard) are loaded, as
 a real VXT has them all at power-up. Until then the screen stays blank.
 
