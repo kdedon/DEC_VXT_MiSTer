@@ -11,12 +11,20 @@ RES	= ^xB000
 WORK	= S0+^xB200
 TRACED	= S0+^xB300			; trace faults, for tests that set PSL<T>
 NEXTPG	= S0+^xB304
+BADLVL	= S0+^xB308			; interrupts at another level than their vector's
 test:
 	movl	#S0+int_h, @#^x120
 	movl	#S0+tnv_h, @#^x24
 	movl	#S0+chmk_h, @#^x40
 	movl	#S0+trc_h, @#^x28
+	movl	#S0+dv0_h, @#^x200		; the bench's devices
+	movl	#S0+dv1_h, @#^x204
+	movl	#S0+dv1_h, @#^x208
+	movl	#S0+dv3_h, @#^x20C
+	movl	#S0+dv4_h, @#^xC0
 	clrq	@#TRACED
+	clrl	@#BADLVL
+	clrl	@#WORK
 	mtpr	#^xBC00, #USP
 	mtpr	#S0+^xE000, #ISP
 	movl	#S0+^xF000, sp
@@ -36,6 +44,34 @@ tnv_h:	pushl	r0				; r0, parameter, address, PC, PSL
 	movl	(sp)+, r0
 	addl2	#8, sp
 	rei
+	.align	4
+dv0_h:	movpsl	-(sp)
+	cmpzv	#16, #5, (sp), #^x14
+	beql	dv0
+	incl	@#BADLVL
+dv0:	addl2	#4, sp
+	brb	int_h
+	.align	4
+dv1_h:	movpsl	-(sp)
+	cmpzv	#16, #5, (sp), #^x15
+	beql	dv1
+	incl	@#BADLVL
+dv1:	addl2	#4, sp
+	brb	int_h
+	.align	4
+dv3_h:	movpsl	-(sp)
+	cmpzv	#16, #5, (sp), #^x17
+	beql	dv3
+	incl	@#BADLVL
+dv3:	addl2	#4, sp
+	brb	int_h
+	.align	4
+dv4_h:	movpsl	-(sp)
+	cmpzv	#16, #5, (sp), #^x16
+	beql	dv4
+	incl	@#BADLVL
+dv4:	addl2	#4, sp
+	brb	int_h
 	.align	4
 int_h:	pushr	#^x3F
 	incl	@#WORK

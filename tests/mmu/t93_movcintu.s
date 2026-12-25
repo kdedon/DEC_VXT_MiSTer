@@ -1,10 +1,10 @@
 ; t93_movcintu - long MOVC3s with an unaligned source (offsets 3 and 1)
 ; and an aligned destination, and one with both unaligned; the bench
-; requests a hardware interrupt (IPL 14, vector 200) in the first. The
-; interrupt count (R9, LOG longword 0) is not compared; the destinations
-; are, and their ADWC sums (R6-R8).
-;@ dump=1A000:40 dump=1BFF0:8 dump=1C000:40 dump=1DFF0:4 dump=1E000:40 dump=1E7F0:8 ignore=R9,R10,PSL
-;@ tbirq=155CC0:4:200 board=skip
+; requests hardware interrupts (IPL 14, vector 200) all along. Their count
+; (R9, those with PSL<FPD> R10) is not compared, but some must come; the
+; destinations are, and their ADWC sums (R6-R8).
+;@ dump=1A000:40 dump=1BFF0:8 dump=1C000:40 dump=1DFF0:4 dump=1E000:40 dump=1E7F0:8 least=R9:1,R10:1 ignore=PSL
+;@ tbirq=1000:4:200:5F3:1 board=skip
 	.include "mmsetup.inc"
 ICCS	= ^x18
 NICR	= ^x19

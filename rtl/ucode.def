@@ -2017,17 +2017,7 @@ movc_sv1:
 	bis arg3 argd0	crw wreg		# R4 = dstlen'min
 	and F F		crn
 	plus crv 0	crw			# the next PC...
-	and 5 5		crn wreg		# ...into R5
-	and F F		crn
-	plus opc 0	crw wreg		# PC back to the opcode
-	and 4000 4000	arg3
-	shl arg3 10	arg3
-	bic arg3 psl	psl			# PSL<TP> cleared (SRM 5.4.4:
-	and 800 800	arg3			# an interrupt in the middle of
-	shl arg3 10	arg3			# an instruction clears it, as
-	bis arg3 psl	psl			# a fault does); PSL<FPD>
-	and arg1 arg1	nzcond goto intrq
-	plus 0 0	goto mmflt
+	and 5 5		crn wreg goto fpd_end	# ...into R5
 #
 # 
 cmpc5:
@@ -2552,8 +2542,11 @@ movtuc_s1:
 #
 # The end of the FPD save of all of these: PC back to the opcode,
 # PSL<TP> cleared (SRM 5.4.4: as after a fault, the resumed instruction is
-# traced when it completes) and PSL<FPD> set, then the interrupt (arg1 not
-# zero) or the fault dispatch.
+# traced when it completes) and PSL<FPD> set, then the fault dispatch or, for
+# an interrupt (arg1 not zero), the end of the instruction. Its last step sets
+# PSL<FPD>, which tells the hardware that it has stopped, not completed. The
+# interrupt is then taken as after any instruction; if its request has gone,
+# the instruction goes on.
 fpd_end:
 	and F F		crn
 	plus opc 0	crw wreg
@@ -2563,8 +2556,8 @@ fpd_end:
 	and 800 800	arg3
 	shl arg3 10	arg3
 	bis arg3 psl	psl
-	and arg1 arg1	nzcond goto intrq
-	plus 0 0	goto mmflt
+	and arg1 arg1	zcond goto mmflt
+	bis arg3 psl	psl eoi
 #
 # MATCHC objlen.rw, objaddr.ab, srclen.rw, srcaddr.ab (arg1-arg4): the first
 # occurrence of the object string in the source string. Found: R0 = 0,
@@ -2617,7 +2610,7 @@ str_nz:
 	bic F psl	psl			# N Z from the last result,
 	and savpsw C	argp0			# V = C = 0
 str_cc:
-	bis argp0 psl	psl
+	bis argp0 psl	psl			# with eoi it would count as stopped
 	plus 0 0	eoi
 matchc_re:
 	and 2 2		crn

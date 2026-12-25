@@ -18,6 +18,8 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
                              difference)
     ;@ mask=1800C:FFFFFFF0     longwords compared under a mask (e.g. condition
                              codes that the SRM leaves UNPREDICTABLE)
+    ;@ least=R9:1,18000:1     the RTL value must be at least this, instead of the
+                             reference simulator's
     ;@ page=18004             longwords compared only for the page (VA<31:9>):
                              the fault VA is "some address in the faulting
                              page" (SRM 4.9), the two may differ
@@ -36,6 +38,10 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
                              clocks after the n-th acknowledge
     ;@ tbdrop=n              such a request is withdrawn n clocks after it came,
                              if not acknowledged before
+    ;@ tbdev=n               devices that take their requests back at any moment, a
+                             request about every n clocks (TBDEV of
+                             sim/cpu_tb/tb_cpu.cpp); devcnt=addr: where the
+                             program counts its interrupts
     ;@ disk0=pattern[:n][:ro] the image of RP07 unit 0 (disk1: unit 1) on
                              the RTL bench: a generated disk (see
                              sim/cpu_tb/tb_cpu.cpp), n sectors, read only
@@ -73,7 +79,7 @@ REFSIM = os.environ.get('REFSIM', os.environ.get('SIMH',
 
 
 def directives(src):
-    d = {'dump': [], 'ignore': set(), 'page': set(), 'rtl': {}, 'mask': {},
+    d = {'dump': [], 'ignore': set(), 'page': set(), 'rtl': {}, 'least': {}, 'mask': {},
          'clocks': '4000000', 'start': None, 'halt': None, 'noref': False,
          'expect': {}, 'env': {}}
     for line in open(src):
@@ -90,6 +96,10 @@ def directives(src):
                 for x in v.split(','):
                     a, _, val = x.partition(':')
                     d['rtl']['M%08X' % int(a, 16)] = int(val, 16)
+            elif k == 'least':
+                for x in v.split(','):
+                    a, _, val = x.partition(':')
+                    d['least'][a if a[0] == 'R' else 'M%08X' % int(a, 16)] = int(val, 16)
             elif k == 'mask':
                 for x in v.split(','):
                     a, _, m = x.partition(':')
@@ -108,6 +118,8 @@ def directives(src):
                 d['env']['FPDIRQ'] = v
             elif k == 'tbdrop':
                 d['env']['TBDROP'] = v
+            elif k in ('tbdev', 'devcnt'):
+                d['env'][k.upper()] = v
             elif k == 'expect':
                 for x in v.split(','):
                     r, _, val = x.partition(':')
@@ -160,7 +172,7 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None, fpdout=None):
     # sim/obj_cpux/Vtb_cpu: "+verilator+rand+reset+2 +verilator+seed+7"
     args += os.environ.get('RTLARGS', '').split()
     env = dict(os.environ)
-    for k in ('DISK0', 'DISK1', 'SOCHALT', 'TBIRQ', 'TBDROP'):
+    for k in ('DISK0', 'DISK1', 'SOCHALT', 'TBIRQ', 'TBDROP', 'TBDEV', 'DEVCNT'):
         env.pop(k, None)
     env.update(disks or {})
     if fpdout and 'FPDIRQ' in env:
@@ -184,6 +196,8 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None, fpdout=None):
             res['rdhi'] = line
         elif f[0] == 'CLOCKS':
             res['clocks'] = int(f[1])
+        elif f[0] == 'FAIL':                 # the bench's own checks
+            res.setdefault('fail', []).append(line)
         elif line == 'NO PROGRESS':
             res['noprog'] = True
     if fpdout and os.path.exists(fpdout):
@@ -213,7 +227,7 @@ def main():
             # dump= range covers it
             covered = set('M%08X' % (a + 4 * k) for a, n in d['dump']
                           for k in range(n))
-            for key in sorted(set(d['rtl']) | set(d['mask']) | d['page']):
+            for key in sorted(set(k for k in d['least'] if k[0] == 'M') | set(d['rtl']) | set(d['mask']) | d['page']):
                 if key not in covered:
                     d['dump'].append((int(key[1:], 16), 1))
             if d['noref']:
@@ -233,6 +247,10 @@ def main():
         if d['halt'] is not None and r.get('halt') != d['halt']:
             diffs.append('  halt code  expected %X  rtl %s' % (
                 d['halt'], '%X' % r['halt'] if 'halt' in r else '--'))
+        for k, v in d['least'].items():
+            if r.get(k, 0) < v:
+                diffs.append('  %-10s at least %X  rtl %X' % (k, v, r.get(k, 0)))
+        diffs += ['  ' + l for l in r.get('fail', [])[:5]]
         if r.get('noprog'):
             diffs.append('  a string resumed 200 times without a step')
         diffs += ['  resumes without a step: ' + x for x in r.get('fpd', [])
@@ -240,7 +258,7 @@ def main():
         if 'rdhi' in r:
             diffs.append('  read above its size: ' + r['rdhi'])
         for k in keys:
-            if k in d['ignore']:
+            if k in d['ignore'] or k in d['least']:
                 continue
             sv, rv = s.get(k), r.get(k)
             if k in d['rtl']:

@@ -3,8 +3,8 @@
 ; CALLG, RET, PUSHR and POPR with register results between them, the bench
 ; requesting a hardware interrupt (IPL 14, vector 200) every few hundred
 ; clocks at a point that moves each pair. The interrupt count (R9) is not
-; compared; the sums (R6, R7) and the stack are.
-;@ dump=18000:20 dump=9000:20 ignore=R9
+; compared, but must be 10 or more; the sums (R6, R7) and the stack are.
+;@ dump=18000:20 dump=9000:20 least=R9:A
 ;@ tbirq=3000:4:200:95:7 board=skip
 	.include "mmsetup.inc"
 IPL	= ^x12

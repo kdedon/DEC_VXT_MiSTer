@@ -1496,6 +1496,10 @@ initial debug = 0;
 	reg [31:0]	alu_right, alu_left, alu_upper_res;
 	assign alu_stb = (state == `EXEC);
 	reg		doing_intr;	/* interrupt or exception microcode */
+	/* the last step wrote PSL with FPD set. An instruction that can resume
+	   and ends so has stopped for an interrupt */
+	reg		fpd_step;
+	initial fpd_step = 1'b0;
 
 	alu alu(
 		.clk(clk),
@@ -2737,6 +2741,8 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 			default: ;
 			endcase
 
+			fpd_step <= s_dest == 4'd1 && alu_res[27];
+
 			alu_upper_res <= alu_ures; // used by EMUL
 
 			if ((wr_cond_ok && s_wback) || (i_wback && !cm_inst)) begin
@@ -3019,7 +3025,7 @@ if (debug) $fdisplay(32'h80000002, "WB1: argd1 %x size %d addr %x\r", argd[1], a
 				default: ;
 				endcase
 			end else if (doing_intr == 0) begin
-				if (i_fpdok)	/* an instruction that can resume has completed */
+				if (i_fpdok && !fpd_step)	/* an instruction that can resume has completed */
 					psl_fpd <= 0;
 				if (i_setcmpnz) begin
 					psw[`PSL_N] <= argd[0][31] ^ Vtmp;

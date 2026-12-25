@@ -42,6 +42,10 @@
 // last one stopped without a step; 200 in a row end the run (NO PROGRESS).
 // FPDOUT=file: a line per opcode appended there: resumes, delays, those
 // without a step, the longest wait for the interrupt.
+// TBDEV=n: devices at levels 14, 15 (two), 17 that take their requests back
+// at any moment, a request about every n clocks; the device chosen stays
+// from when the CPU takes the level to the acknowledge. DEVCNT=addr: where the
+// program counts the interrupts it got, checked against those acknowledged.
 //
 // Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, served
 // as the HPS serves them on the board (see ../hpsdisk.h: an image file or a
@@ -109,6 +113,55 @@ static void tick() {
 	if (tto_on)
 		tto_step();
 }
+
+// TBDEV: the devices, each with its level and vector; left: clocks until a
+// request is taken back. As the system logic: the highest level wins, the
+// first device at a level before the others; the device chosen a clock
+// before the CPU takes the level (it registers the request first) is held
+// until the acknowledge, while the CPU is in its interrupt microcode.
+struct Devices {
+	static const int N = 4;
+	const int lvl[N] = {0x14, 0x15, 0x15, 0x17};
+	const uint32_t vec[N] = {0x200, 0x204, 0x208, 0x20C};
+	int mean = getenv("TBDEV") ? atoi(getenv("TBDEV")) : 0;
+	uint32_t cnt = getenv("DEVCNT") ? strtoul(getenv("DEVCNT"), 0, 16) : ~0u, s = 2654435761u | 1;
+	int left[N] = {}, wait = 100, now = -1, pd = -1, pq = -1;
+	bool hold = false;
+	long taken = 0, gone = 0, bad = 0;
+	uint32_t r(uint32_t n) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s % n; }
+	void step() {                       // after each clock
+		if (!hold) pq = pd;
+		pd = now;
+		hold = CPU(doing_intr) && CPU(state) != 19;    // ENDINST
+		int k = hold ? pq : now;
+		if (tb->tb_iack) {
+			int l = CPU(intlvl_q);
+			taken++;
+			if (k >= 0) left[k] = 0;
+			if ((k < 0 || lvl[k] != l) && bad++ < 5)
+				printf("FAIL level %x acknowledged with device %d\n", l, k);
+		}
+		for (int i = 0; i < N; i++)
+			if (left[i] && !--left[i]) { gone++; if (!r(3)) wait = 0; }
+		if (--wait <= 0) {
+			int i = r(N);
+			if (!left[i]) left[i] = r(4) ? 1 + r(120) : 1 << 30;
+			wait = 1 + r(r(3) ? 2 * mean : 60);
+		}
+		now = -1;
+		for (int i = 0; i < N; i++)
+			if (left[i] && (now < 0 || lvl[i] > lvl[now])) now = i;
+		tb->tb_ipl = now >= 0 ? lvl[now] : 0;
+		k = hold ? pq : now;
+		if (k >= 0) tb->tb_vec = vec[k];
+	}
+	void end() {
+		uint32_t got = R->tb_cpu__DOT__mem[(cnt >> 2) & 0x7FFFFF];
+		if (cnt != ~0u && got != taken)
+			printf("FAIL %ld interrupts taken, %u handled\n", taken, got);
+		printf("DEVICES %ld interrupts, %ld requests taken back\n", taken, gone);
+	}
+};
 
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
@@ -216,6 +269,7 @@ int main(int argc, char **argv) {
 	bool stopped = false;
 
 	int st_d = -1;
+	Devices dev;
 	uint64_t t0 = cycles;
 	while (cycles - t0 < maxc) {
 		if (irq_on && cycles - t0 >= irq_at)
@@ -225,6 +279,8 @@ int main(int argc, char **argv) {
 			fat = 0;
 		}
 		tick();
+		if (dev.mean)
+			dev.step();
 		if (fhi >= 0 && tb->tb_iack) {
 			if (fraise && !fat) {
 				if (finside && (CPU(psl) >> 27 & 1)) {
@@ -304,6 +360,8 @@ int main(int argc, char **argv) {
 		}
 	}
 	bool timeout = !stopped;
+	if (dev.mean)
+		dev.end();
 	printf("HALT %d %08X%s\n", timeout ? -1 : (int)CPU(haltpos), CPU(curpc),
 	       timeout ? " TIMEOUT" : "");
 	printf("SAVPC %08X\nSAVPSL %08X\n", CPU(savpc), CPU(savpsl));
