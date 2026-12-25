@@ -64,7 +64,8 @@ module vxt_bt459 #(
     output wire        irq,
 
     // internal palette write (clk): entry ip_idx, R,G,B in ip_rgb[23:0],
-    // ip_en[2:0] = which of R, G, B; taken when no CPU access is in progress
+    // ip_en[2:0] = which of R, G, B; taken when no CPU access is in progress,
+    // a second one is kept meanwhile
     input  wire        ip_we,
     input  wire [7:0]  ip_idx,
     input  wire [23:0] ip_rgb,
@@ -149,11 +150,12 @@ module vxt_bt459 #(
     reg [7:0]  cur_cq;
 
     // internal write: read the old entry, then write it merged
-    reg        ip_pend;
+    reg        ip_pend, ip2_pend;
     reg [1:0]  ip_st;
     reg [7:0]  ip_i;
     reg [23:0] ip_d;
     reg [2:0]  ip_e;
+    reg [34:0] ip2;         // the one behind it
     wire       ip_rd = ip_pend && ip_st == 2'd0 && !sel;
     wire       ip_wr = ip_st == 2'd2;
     assign     ip_busy = ip_st != 2'd0;
@@ -168,17 +170,23 @@ module vxt_bt459 #(
 
     always @(posedge clk) begin
         if (reset) begin
-            ip_pend <= 1'b0;
-            ip_st   <= 2'd0;
+            ip_pend  <= 1'b0;
+            ip2_pend <= 1'b0;
+            ip_st    <= 2'd0;
         end else begin
             if (ip_we) begin
-                ip_pend <= 1'b1;
-                ip_i <= ip_idx; ip_d <= ip_rgb; ip_e <= ip_en;
+                ip2 <= {ip_idx, ip_rgb, ip_en};
+                ip2_pend <= 1'b1;
+            end else if (!ip_pend || ip_wr)
+                ip2_pend <= 1'b0;
+            if (!ip_pend || ip_wr) begin
+                ip_pend <= ip2_pend;
+                {ip_i, ip_d, ip_e} <= ip2;
             end
             case (ip_st)
             2'd0: if (ip_rd) ip_st <= 2'd1;
             2'd1: begin ip_w <= ip_m; ip_st <= 2'd2; end
-            default: begin ip_st <= 2'd0; if (!ip_we) ip_pend <= 1'b0; end
+            default: ip_st <= 2'd0;
             endcase
         end
     end
