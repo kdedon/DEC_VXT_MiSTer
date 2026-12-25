@@ -471,6 +471,10 @@ wire        tx_fc = lb_int & csr6_q[6];		// forced collision
 wire [1:0]  tx_nclo = {2{lb_int}};
 wire        tx_fin = !tx_setup && !tx_le && td1[9];
 
+// no frame under way on any path: the operating mode can change
+wire        line_idle = !ri_act && !lr_act && !lr_fcs && !rx_valid && !dr_act && txl_used == 5'd0;
+wire        om_ok = (om_q == csr6_q[9:8]);
+
 always @(posedge clk) begin
 	if (reset) begin
 		srst <= 1'b0;
@@ -589,7 +593,7 @@ always @(posedge clk) begin
 		//---------------- sequencer ----------------
 		case (state)
 		S_IDLE: if (id_done) begin
-			if (ts == PS_STOP && rs == PS_STOP)
+			if (ts == PS_STOP && rs == PS_STOP && line_idle)
 				om_q <= csr6_q[9:8];
 
 			// transmit process state changes
@@ -599,7 +603,7 @@ always @(posedge clk) begin
 					tx_in_frame <= 1'b0;
 					tf_wptr <= tf_fstart;
 				end
-			end else if (ts == PS_STOP && csr4_set)
+			end else if (ts == PS_STOP && csr4_set && om_ok)
 				ts <= PS_RUN;
 			else if (ts == PS_SUSP && tx_poll) begin
 				ts <= PS_RUN;
@@ -612,7 +616,7 @@ always @(posedge clk) begin
 			if (!sr) begin
 				if (rs != PS_STOP && !rx_in_frame)
 					rs <= PS_STOP;
-			end else if (rs == PS_STOP && csr3_set) begin
+			end else if (rs == PS_STOP && csr3_set && om_ok) begin
 				rs <= PS_RUN;
 				rx_check <= 1'b1;
 				ru_arm <= 1'b1;

@@ -674,6 +674,69 @@ int main(int argc, char **argv) {
 		CHECK((rcsr(CSR10) & 0xffff) == 0, "filter: missed frames");
 	}
 
+	// internal loopback selected while a line frame is arriving: the mode
+	// changes after that frame, which is dropped, and the loopback frame is whole
+	{
+		zeinit();
+		run(3000);
+		wcsr(CSR6, rcsr(CSR6) & ~(NICSR6_ST | NICSR6_SR));
+		wait_csr5(NICSR5_TS | NICSR5_RS, 0, true);
+		rx_got.clear(); rx_got_rdes0.clear();
+		size_t txs = tx_seen.size();
+		rx_queue.push_back(mkframe(enaddr, 1000, 600));
+		while (rx_pos < 300) tick();
+		wcsr(CSR6, rcsr(CSR6) | NICSR6_OM_ILBK);
+		wcsr(CSR6, rcsr(CSR6) | NICSR6_ST | NICSR6_SR);
+		ilbk = true;
+		Frame lb = mkframe(enaddr, 99, 601);
+		memcpy(mem + TXBUF + 0x400, &lb[0], 99);
+		zestart({{TXBUF + 0x400, 99}});
+		run(5000);
+		CHECK(rx_queue.empty(), "line frame not sent");
+		CHECK((rcsr(CSR5) & NICSR5_OM) == OM_ILBK, "loopback mode not set");
+		CHECK(tx_seen.size() == txs, "mid-frame loopback: frame reached the line");
+		CHECK(rx_got.size() == 1, "mid-frame loopback: rx frames %zu", rx_got.size());
+		if (rx_got.size() == 1)
+			CHECK(same(rx_got[0], fcs(lb)), "mid-frame loopback: data mismatch (len %zu)", rx_got[0].size());
+		CHECK(inq == 0, "mid-frame loopback: tx descriptors outstanding %d", inq);
+		ilbk = false;
+	}
+
+	// internal loopback selected while a committed frame drains to the line:
+	// the frame goes out whole, then the mode changes
+	{
+		zeinit();
+		run(3000);
+		rx_got.clear(); rx_got_rdes0.clear();
+		size_t txs = tx_seen.size();
+		Frame big = mkframe(mcast, 1500, 602);
+		memcpy(mem + TXBUF + 0x400, &big[0], 1500);
+		zestart({{TXBUF + 0x400, 1500}});
+		for (int i = 0; i < 20000 && (inq || tx_cur.size() < 100); i++) run(1);
+		CHECK(tx_seen.size() == txs, "drain case: frame finished before the switch");
+		wcsr(CSR6, rcsr(CSR6) & ~(NICSR6_ST | NICSR6_SR));
+		wait_csr5(NICSR5_TS | NICSR5_RS, 0, true);
+		wcsr(CSR6, rcsr(CSR6) | NICSR6_OM_ILBK);
+		wcsr(CSR6, rcsr(CSR6) | NICSR6_ST | NICSR6_SR);
+		ilbk = true;
+		run(5000);
+		CHECK(tx_seen.size() == txs + 1 && same(tx_seen.back(), big),
+		      "drain case: %zu line frames, last %zu bytes, %zu unterminated",
+		      tx_seen.size() - txs, tx_seen.size() > txs ? tx_seen.back().size() : 0, tx_cur.size());
+		CHECK((rcsr(CSR5) & NICSR5_OM) == OM_ILBK, "drain case: loopback mode not set");
+		rx_got.clear(); rx_got_rdes0.clear();
+		txs = tx_seen.size();
+		Frame lb = mkframe(enaddr, 99, 603);
+		memcpy(mem + TXBUF + 0x400, &lb[0], 99);
+		zestart({{TXBUF + 0x400, 99}});
+		run(5000);
+		CHECK(tx_seen.size() == txs, "drain case: loopback frame reached the line");
+		CHECK(rx_got.size() == 1 && same(rx_got[0], fcs(lb)), "drain case: loopback rx frames %zu",
+		      rx_got.size());
+		ilbk = false;
+		tx_cur.clear();
+	}
+
 	printf("cycles %llu, irqs %d (TI %d, RI %d)\n", (unsigned long long)cyc, n_irq, n_ti, n_ri);
 	printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
 	delete t;
