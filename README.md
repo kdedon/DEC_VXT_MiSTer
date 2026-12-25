@@ -50,7 +50,8 @@ the MiSTer to the VXT.
 
 - The printer port is modelled as a loopback connector (enough for the
   self-test); nothing is printed.
-- `eth1`, `wlan0` and `macvlan` are untested.
+- `wlan0` does not work: a Wi-Fi access point drops frames that are not
+  from the MiSTer's own address. `eth1` and `macvlan` are untested.
 - The Ethernet address is 08-00-2B and the last three bytes of the
   MiSTer's own address (eth0's, or wlan0's), so each unit differs. It is
   set at core load: with **Network** on, the CPU waits up to 2 s for Main
