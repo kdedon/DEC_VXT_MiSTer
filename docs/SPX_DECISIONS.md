@@ -3,6 +3,16 @@
 Choices made in the SPX engine and its bus interface, why, and the evidence.
 Newest first.
 
+## CSR <11> stays set until the stream ends
+
+- **What:** CSR (TBC +004) <11>, stream running, is cleared only when the
+  stream ends or is given up, or a FIFO reset finds no stream. A CMD write
+  without <31:30> leaves it as it is.
+- **Why:** the VXT kernel's SPX driver writes CMD = 00020842, loads the
+  Bt459, then tests CSR <11> and reads scanproc +100 only when it is clear.
+  A CMD write cleared the bit, so the test always found it clear and the
+  read came during streams too.
+
 ## Register behaviour from the LCSPX self-test
 
 - **What:** four changes that apply to both boards:

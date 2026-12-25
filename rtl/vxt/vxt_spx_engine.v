@@ -707,7 +707,7 @@ always @* begin
     if (rw_w[26]) csr_cmd[9:8] = rw_w[25:24];
     if (rw_w[30])      csr_cmd[11:10] = 2'b11;
     else if (rw_w[31]) csr_cmd[11:10] = 2'b10;
-    else if (~host_rw | be[3]) csr_cmd[11:10] = 2'b00;
+    else if (~csr[11] & (~host_rw | be[3])) csr_cmd[10] = 1'b0;
 end
 
 wire strstat = csr[11];
@@ -2659,6 +2659,10 @@ end
 // them all the time would keep an interrupt up that its handler has cleared.
 reg [31:0] tick_bits, lev_q, lev_qq;
 wire [31:0] lev_ev = lev_q & ~lev_qq & 32'h0033_3300;
+// CSR <11>, stream running: until the stream is done or given up, or a FIFO
+// reset finds none
+wire       st_run = (o_op[1] & (e_st != E_IDLE)) | sw81_go | rd1_go;
+wire       st_end = (st_evt & e_stream_done) | (abort_ev & st_run) | (diag_w & (|rw_w[4:0]) & ~st_run);
 integer ti;
 always @* begin
     tick_bits = 32'h0000_0011;
@@ -2679,7 +2683,7 @@ always @(posedge clk) begin
     end else begin
         lev_q <= tick_bits;  lev_qq <= lev_q;
         if (rw_t && rw_rg == 8'h01)      csr <= csr_cmd;
-        else if (st_evt & e_stream_done) csr[11] <= 1'b0;
+        if (st_end && !(rw_t && rw_rg == 8'h01 && |rw_w[31:30])) csr[11] <= 1'b0;
         if (rw_t && rw_rg == 8'h05)      cp_int_mask <= rw_d;
         cp_int <= (cp_int & ~((rw_t && rw_rg == 8'h06) ? rw_w : 32'd0))
                 | (tick ? tick_bits : 32'd0) | lev_ev | (op_done ? 32'd2 : 32'd0) | (vbs ? 32'd8 : 32'd0);
