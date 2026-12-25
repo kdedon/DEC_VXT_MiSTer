@@ -1804,7 +1804,7 @@ movc_fwd1:
 	minus arg1 8	ncond goto movc_fwdl
 	minus arg3 8	ncond goto movc_fwdl
 	and savpsw 2000	nzcond goto movc_intr	# interrupt pending
-	and arg4 3	nzcond goto movc_fwdl
+	and arg4 3	nzcond goto movc_s2
 # the source not inside the destination: the copy engine, up to 128
 # longwords a pass. A fault in a pass redoes the pass, which reads no
 # byte the pass has written.
@@ -1829,10 +1829,10 @@ movc_e6:
 	and 0 0		argd1 goto movc_fwd1
 # four longwords
 movc_blk:
-	minus arg1 10	ncond goto movc_fwdl
-	minus arg3 10	ncond goto movc_fwdl
-	bic arg2 1F0	zcond goto movc_fwdl
-	bic arg4 1F0	zcond goto movc_fwdl
+	minus arg1 10	ncond goto movc_s2
+	minus arg3 10	ncond goto movc_s2
+	bic arg2 1F0	zcond goto movc_s2
+	bic arg4 1F0	zcond goto movc_s2
 	plus arg2 0	cpuaddr rmem long
 	plus rmemdat 0	crw
 	plus arg4 0	cpuaddr wmem long
@@ -1853,6 +1853,7 @@ movc_fwdl:
 	and arg1 arg1	zcond goto movc_fwd2
 	and arg3 arg3	zcond goto movc_fwd2
 	and savpsw 2000	nzcond goto movc_intr
+movc_s2:
 	and arg4 3	nzcond goto movc_fwdu
 	minus arg1 4	ncond goto movc_fwdu
 	minus arg3 4	ncond goto movc_fwdu
@@ -1875,11 +1876,12 @@ movc_fwdu:
 # the fill: four longwords at a time at a 16-byte aligned destination (in
 # one page), a longword at an aligned one, else a byte
 movc_fwd2:
+	and arg3 arg3	zcond goto movc_done
 	mul argp0 101	argd1			# the fill byte in every byte lane
 	shl argd1 10	argd0			# (argd0, argd1 are 0 going forward)
 	bis argd0 argd1	crw
 	and 0 0		argd0
-	and 0 0		argd1
+	and 0 0		argd1 goto movc_s4
 movc_fwd3:
 	minus arg3 10	ncond goto movc_fwd4
 	and savpsw 2000	nzcond goto movc_intr
@@ -1893,6 +1895,7 @@ movc_fwd3:
 movc_fwd4:
 	and arg3 arg3	zcond goto movc_done
 	and savpsw 2000	nzcond goto movc_intr
+movc_s4:
 	and arg4 3	nzcond goto movc_fwd5
 	minus arg3 4	ncond goto movc_fwd5
 	plus arg4 0	cpuaddr wmem long
@@ -1907,6 +1910,7 @@ movc_fwd5:
 movc_bwd2:
 	minus arg1 arg3	nncond goto movc_bwd3	# srclen >= dstlen: copy
 	and savpsw 2000	nzcond goto movc_intr
+movc_sb2:
 	plus argp0 0	crw
 	minus arg4 1	cpuaddr wmem byte
 	minus arg3 1	arg3
@@ -1914,9 +1918,10 @@ movc_bwd2:
 movc_bwd3:
 	and arg3 arg3	zcond goto movc_bwd4
 	and savpsw 2000	nzcond goto movc_intr
-	and arg2 3	nzcond goto movc_bwdu	# a longword, as forward
-	and arg4 3	nzcond goto movc_bwdu
-	minus arg3 4	ncond goto movc_bwdu
+movc_sb3:
+	and arg2 3	nzcond goto movc_sbu	# a longword, as forward
+	and arg4 3	nzcond goto movc_sbu
+	minus arg3 4	ncond goto movc_sbu
 	minus arg2 4	cpuaddr rmem long
 	plus rmemdat 0	crw
 	minus arg4 4	cpuaddr wmem long
@@ -1927,6 +1932,7 @@ movc_bwd3:
 movc_bwdu:
 	and arg3 arg3	zcond goto movc_bwd4
 	and savpsw 2000	nzcond goto movc_intr
+movc_sbu:
 	minus arg2 1	cpuaddr rmem byte
 	plus rmemdat 0	crw
 	minus arg4 1	cpuaddr wmem byte
@@ -1953,7 +1959,9 @@ movc_done:
 	and 0 0		crw wreg
 	plus 0 0	eoi
 #
-# Resume with PSL<FPD> set: state from R0-R5
+# Resume with PSL<FPD> set: state from R0-R5. Here and in the other strings it goes on
+# behind the look at the interrupts: each resume does a step, or none would end if an
+# interrupt came during every one.
 movc_resume:
 	and 0 0		crn
 	and crv FFFF	arg1
@@ -1973,8 +1981,14 @@ movc_resume:
 	plus crv 0	crw
 	and F F		crn wreg		# PC: after the instruction
 	and @movc_save @movc_save	fpdv
-	and argp1 1	nzcond goto movc_bwd2
-	plus 0 0	goto movc_fwd1
+	and argp1 1	nzcond goto movc_re2
+	and arg3 arg3	zcond goto movc_fwd2
+	and arg1 arg1	zcond goto movc_fwd2
+	plus 0 0	goto movc_s2			# not the copy engine: it stops at once
+movc_re2:
+	and arg3 arg3	zcond goto movc_bwd4
+	minus arg1 arg3	nncond goto movc_sb3
+	plus 0 0	goto movc_sb2
 #
 # Fault (fpd_vec) or interrupt: state into R0-R5, PSL<FPD>, PC back to the
 # opcode, then the fault or interrupt dispatch.
@@ -2017,8 +2031,15 @@ movc_sv1:
 #
 # 
 cmpc5:
+	and arg1 FFFF		arg1 goto cmpc5_0	# the lengths, unsigned
+cmpc5_fpd:
+	and @cmpc5_re @cmpc5_re	argd1 goto str_r
+cmpc5_re:
+	and arg1 arg1	zcond goto cmpc5_s3
+	and arg3 arg3	zcond goto cmpc5_s2
+	plus 0 0	goto cmpc5_s1
+cmpc5_0:
 	and argd0 FF		argp0	# save fill byte
-	and arg1 FFFF		arg1	# the lengths, unsigned
 	and arg3 FFFF		arg3
 	and 0 0			argd0	# two empty strings are equal
 	and 0 0			argd1
@@ -2027,7 +2048,8 @@ cmpc5:
 cmpc5_loop1:
 	and arg1 arg1		zcond goto cmpc5_loop2
 	and arg3 arg3		zcond goto cmpc5_loop2
-
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+cmpc5_s1:
 	and arg2 arg2		cpuaddr rmem byte
 	and rmemdat FF		argd0			# mask byte
 	and arg4 arg4		cpuaddr rmem byte
@@ -2042,7 +2064,8 @@ cmpc5_loop1:
 cmpc5_loop2:
 	and arg1 arg1	zcond goto cmpc5_loop3
 	and arg3 arg3	nzcond goto cmpc5_loop3
-
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+cmpc5_s2:
 	and arg2 arg2		cpuaddr rmem byte
 	and rmemdat FF		argd0
 	and argp0 FF		argd1
@@ -2054,7 +2077,8 @@ cmpc5_loop2:
 cmpc5_loop3:
 	and arg1 arg1	nzcond goto cmpc5_exit
 	and arg3 arg3	zcond goto cmpc5_exit
-
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+cmpc5_s3:
 	and arg4 arg4		cpuaddr rmem byte	# string 2 against the fill
 	and rmemdat FF		argd1
 	and argp0 FF		argd0
@@ -2238,23 +2262,33 @@ ff_zero:
 # one included (0 if none), R1 = its address (the end if none); N = 0,
 # Z = (R0 = 0), V = C = 0. The length is unsigned.
 locc:
-	and arg3 FF	arg3	# ensure zero-extended
-	and arg1 FFFF	arg1	# the length, unsigned
+	and arg1 FFFF	arg1 goto locc_0	# the length, unsigned
+locc_fpd:
+	and @locc_s @locc_s	argd1 goto str_r
+locc_0:
+	and arg3 FF	argp0	# ensure zero-extended
 locc_2:
 	and arg1 arg1	zcond goto locc_1	# zero len
+	and savpsw 2000	nzcond goto str_intr1	# an interrupt is pending
+locc_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	arg4			# zero-extend read byte
-	minus arg4 arg3	zcond goto locc_1	# equality?
+	minus arg4 argp0	zcond goto locc_1	# equality?
 	minus arg1 1	arg1
 	plus arg2 1	arg2 goto locc_2
 skpc:
-	and arg3 FF	arg3
-	and arg1 FFFF	arg1
+	and arg1 FFFF	arg1 goto skpc_0
+skpc_fpd:
+	and @skpc_s @skpc_s	argd1 goto str_r
+skpc_0:
+	and arg3 FF	argp0
 skpc_2:
 	and arg1 arg1	zcond goto locc_1
+	and savpsw 2000	nzcond goto str_intr1	# an interrupt is pending
+skpc_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	arg4
-	minus arg4 arg3	nzcond goto locc_1	# not equal
+	minus arg4 argp0	nzcond goto locc_1	# not equal
 	minus arg1 1	arg1
 	plus arg2 1	arg2 goto skpc_2
 #
@@ -2262,31 +2296,40 @@ skpc_2:
 # byte whose table entry ANDed with mask is not zero (SCANC) or is zero
 # (SPANC). R0 = the bytes left (0 if none), R1 = the byte's address, R2 = 0,
 # R3 = tbladdr; N = 0, Z = (R0 = 0), V = C = 0.
-scanc:	and arg1 FFFF	arg1
-	and arg4 FF	arg4
+scanc:	and arg1 FFFF	arg1 goto scanc_0
+scanc_fpd:
+	and @scanc_s @scanc_s	argd1 goto str_r
+scanc_0:	and arg4 FF	argp0			# the mask
+	plus arg3 0	arg4			# the table
 scanc_1:
 	and arg1 arg1	zcond goto scan_e
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+scanc_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	argd0
-	plus arg3 argd0	cpuaddr rmem byte	# the table entry
-	and rmemdat arg4	nzcond goto scan_e	# AND mask not zero
+	plus arg4 argd0	cpuaddr rmem byte	# the table entry
+	and rmemdat argp0	nzcond goto scan_e	# AND mask not zero
 	minus arg1 1	arg1
 	plus arg2 1	arg2 goto scanc_1
-spanc:	and arg1 FFFF	arg1
-	and arg4 FF	arg4
+spanc:	and arg1 FFFF	arg1 goto spanc_0
+spanc_fpd:
+	and @spanc_s @spanc_s	argd1 goto str_r
+spanc_0:	and arg4 FF	argp0			# the mask
+	plus arg3 0	arg4			# the table
 spanc_1:
 	and arg1 arg1	zcond goto scan_e
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+spanc_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	argd0
-	plus arg3 argd0	cpuaddr rmem byte
-	and rmemdat arg4	zcond goto scan_e	# AND mask zero
+	plus arg4 argd0	cpuaddr rmem byte
+	and rmemdat argp0	zcond goto scan_e	# AND mask zero
 	minus arg1 1	arg1
 	plus arg2 1	arg2 goto spanc_1
 scan_e:	and 2 2		crn
 	and 0 0		crw wreg		# R2 = 0
 	and 3 3		crn
-	plus arg3 0	crw wreg		# R3 = tbladdr
-	plus 0 0	goto locc_1		# R0, R1
+	plus arg4 0	crw wreg goto locc_1	# R3 = tbladdr; R0, R1
 #
 # MOVTC srclen.rw, srcaddr.ab, fill.rb, tbladdr.ab, dstlen.rw, dstaddr.ab
 # (arg1-arg4, argd0, argd1): the first MIN(srclen, dstlen) bytes of the
@@ -2405,7 +2448,7 @@ movtc_e:
 # from CMPW srclen, dstlen. R0 = source bytes left, R1 = their address,
 # R2 = 0, R3 = tbladdr, R4 = destination bytes left, R5 = their address.
 #
-# MOVTUC, MATCHC and CRC keep their progress in R0-R3 (R0-R5 for MOVTUC)
+# MOVTUC and CRC keep their progress in R0-R3 (R0-R5 for MOVTUC)
 # and set PSL<FPD> when a memory management fault or an interrupt stops
 # them part way, as MOVC3 does: the instruction's length
 # (to find the next PC when it resumes) in bits 31:24 of R0 (R2 for CRC).
@@ -2416,8 +2459,6 @@ movtc_e:
 # translate the bytes before the fault twice.
 #	MOVTUC	R0 = length'esc'srclen  R1 = srcaddr  R2 = 0  R3 = tbladdr
 #		R4 = dstlen  R5 = dstaddr  (N Z C are in the PSL by then)
-#	MATCHC	R0 = length'objlen  R1 = objaddr  R2 = srclen left
-#		R3 = the source position being compared (done again)
 #	CRC	R0 = the CRC  R1 = tbladdr  R2 = length'strlen left
 #		R3 = the next byte of the stream
 movtuc:	plus 0 0	goto movtuc_0
@@ -2436,6 +2477,7 @@ movtuc_1:
 	and arg1 arg1	zcond goto movtuc_e
 	and argd0 argd0	zcond goto movtuc_e
 	and savpsw 2000	nzcond goto movtuc_intr	# an interrupt is pending
+movtuc_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	argp1
 	plus arg4 argp1	cpuaddr rmem byte
@@ -2481,7 +2523,7 @@ movtuc_r:
 	and 5 5		crn
 	plus crv 0	argd1
 	and @movtuc_save @movtuc_save	fpdv
-	plus 0 0	goto movtuc_1
+	plus 0 0	goto movtuc_s
 # a memory management fault (the fpdv routine) or an interrupt
 movtuc_save:
 	and 0 0		argp0 goto movtuc_s1
@@ -2508,7 +2550,7 @@ movtuc_s1:
 	plus argd1 0	crw wreg
 	plus argp0 0	arg1 goto fpd_end
 #
-# The end of the FPD save of MOVTUC, MATCHC and CRC: PC back to the opcode,
+# The end of the FPD save of all of these: PC back to the opcode,
 # PSL<TP> cleared (SRM 5.4.4: as after a fault, the resumed instruction is
 # traced when it completes) and PSL<FPD> set, then the interrupt (arg1 not
 # zero) or the fault dispatch.
@@ -2533,7 +2575,7 @@ fpd_end:
 # interrupt taken part way does not set them in the new PSL.
 matchc:	plus 0 0	goto matchc_0
 matchc_fpd:
-	plus 0 0	goto matchc_r
+	and @matchc_re @matchc_re	argd1 goto str_r
 matchc_0:
 	and arg1 FFFF	arg1
 	and arg3 FFFF	arg3
@@ -2544,6 +2586,7 @@ matchc_1:
 matchc_2:
 	minus argd0 arg1	zcond goto matchc_yes
 	and savpsw 2000	nzcond goto matchc_intr
+matchc_s:
 	plus arg2 argd0	cpuaddr rmem byte
 	and rmemdat FF	argd1
 	plus arg4 argd0	cpuaddr rmem byte
@@ -2573,12 +2616,27 @@ matchc_e:
 str_nz:
 	bic F psl	psl			# N Z from the last result,
 	and savpsw C	argp0			# V = C = 0
+str_cc:
 	bis argp0 psl	psl
 	plus 0 0	eoi
-matchc_r:
+matchc_re:
+	and 2 2		crn
+	shr crv 10	argd0			# the equal bytes so far
+	and @matchc_save @matchc_save	fpdv
+	plus 0 0	goto matchc_s
+#
+# MATCHC, CMPC3, CMPC5, LOCC, SKPC, SCANC and SPANC, stopped part way:
+#	R0 = length'argp0'arg1  R1 = arg2  R2 = arg3  R3 = arg4
+# MATCHC's R2 has the equal bytes of the object so far in bits 31:16.
+# LOCC and SKPC leave R2 and R3 alone. But for MATCHC only an interrupt
+# saves; a fault starts again from the last state saved, or the beginning.
+# str_r: resumed, the state from R0-R3, PC after the instruction, on at argd1
+str_r:
 	and 0 0		crn
 	and crv FFFF	arg1
-	shr crv 18	argp1
+	shr crv 10	argp0
+	and argp0 FF	argp0
+	shr crv 18	argp1			# the instruction's length
 	plus opc argp1	crw
 	and F F		crn wreg		# PC
 	and 1 1		crn
@@ -2587,26 +2645,38 @@ matchc_r:
 	and crv FFFF	arg3
 	and 3 3		crn
 	plus crv 0	arg4
-	and @matchc_save @matchc_save	fpdv
-	plus 0 0	goto matchc_1
+	plus argd1 0	argd0			# equal, for the codes of CMPC
+	plus argd1 0	jmp
 matchc_save:
-	and 0 0		argp0 goto matchc_s1
+	and 0 0		argd1 goto matchc_s1	# then the fault dispatch
 matchc_intr:
-	and 1 1		argp0
+	and 1 1		argd1
 matchc_s1:
-	and F F		crn
-	plus opc 0	argp1
-	minus crv argp1	argp1
-	shl argp1 18	argp1
-	bis argp1 arg1	crw
-	and 0 0		crn wreg		# R0 = length'objlen
-	and 1 1		crn
-	plus arg2 0	crw wreg
+	shl argd0 10	argp1
+	bis argp1 arg3	arg3
+	plus argd1 0	argd0
+	and 0 0		argp0 goto str_s1
+str_intr:
+	and 1 1		argd0			# then the interrupt dispatch
+str_s1:
 	and 2 2		crn
 	plus arg3 0	crw wreg
 	and 3 3		crn
-	plus arg4 0	crw wreg
-	plus argp0 0	arg1 goto fpd_end
+	plus arg4 0	crw wreg goto str_s2
+str_intr1:
+	and 1 1		argd0
+str_s2:
+	and F F		crn
+	plus opc 0	argp1
+	minus crv argp1	argp1
+	shl argp1 8	argp1
+	bis argp1 argp0	argp1
+	shl argp1 10	argp1
+	bis argp1 arg1	crw
+	and 0 0		crn wreg
+	and 1 1		crn
+	plus arg2 0	crw wreg
+	plus argd0 0	arg1 goto fpd_end
 #
 # CRC tbl.ab, inicrc.rl, strlen.rw, stream.ab (arg1-arg4): the CRC of the
 # stream with the 16-longword table, four bits at a time. R0 = the CRC,
@@ -2621,6 +2691,7 @@ crc_0:
 	and @crc_save @crc_save	fpdv
 crc_1:	and arg3 arg3	zcond goto crc_e
 	and savpsw 2000	nzcond goto crc_intr
+crc_s:
 	plus arg4 0	cpuaddr rmem byte
 	and rmemdat FF	argd0
 	xor arg2 argd0	argd1			# CRC xor the byte
@@ -2657,7 +2728,7 @@ crc_r:
 	and 3 3		crn
 	plus crv 0	arg4
 	and @crc_save @crc_save	fpdv
-	plus 0 0	goto crc_1
+	plus 0 0	goto crc_s
 crc_save:
 	and 0 0		argp0 goto crc_s1
 crc_intr:
@@ -2678,11 +2749,10 @@ crc_s1:
 	plus argp0 0	arg1 goto fpd_end
 
 locc_1:
-	and 0 0		crn
-	plus arg1 0	crw wreg savnz	# save final len
 	and 1 1		crn
 	plus arg2 0	crw wreg	# save final addr
-	plus 0 0	eoi
+	and 0 0		crn
+	plus arg1 0	crw wreg savnz goto str_nz	# save final len
 #
 # INSQUE arg1,arg2 (entry,pred). Every location written after the first
 # write is checked for write access before anything is written (the SRM's
@@ -3191,13 +3261,19 @@ bpt_1:	and 0 0		argp1		# end in scb_common
 #
 # CMPC3 len,src1,src2
 cmpc3:
+	and arg1 FFFF	arg1 goto cmpc3_0	# the length, unsigned
+cmpc3_fpd:
+	and @cmpc3_s @cmpc3_s	argd1 goto str_r
+cmpc3_0:
 	plus arg3 0	arg4
-	and arg1 FFFF	arg1		# the length, unsigned
+	and 0 0		argp0
 	and 0 0		argd0
 	and 0 0		argd1
 
 cmpc3_loop:
 	plus arg1 0	zcond goto cmpc3_done
+	and savpsw 2000	nzcond goto str_intr	# an interrupt is pending
+cmpc3_s:
 	plus arg2 0	cpuaddr rmem byte
 	and rmemdat FF	argd0
 	plus arg4 0	cpuaddr rmem byte
@@ -3227,7 +3303,9 @@ cmpc_cc:
 	minus argd0 argd1	savc
 	xor argd0 80	arg1
 	xor argd1 80	arg2
-	minus arg1 arg2	savnz eoi
+	minus arg1 arg2	savnz
+	bic F psl	psl
+	and savpsw D	argp0 goto str_cc	# V = 0
 #
 # Decimal string instructions (SRM chapter 3: the results, the condition
 # codes and the registers). The decimal unit
@@ -4707,13 +4785,13 @@ CVTTP	0rw,1ab,2ab,3rw,4ab	lbl=cvttp			# 26
 DIVP	0rw,1ab,2rw,3ab,4rw,5ab	lbl=divp			# 27
 #
 MOVC3	rw,ab,ab	lbl=movc3 fpdok				# 28
-CMPC3	rw,ab,ab	lbl=cmpc3 setnz setc clv		# 29
-SCANC	0rw,1ab,2ab,3rb	lbl=scanc setnz clv clc		# 2a
-SPANC	0rw,1ab,2ab,3rb	lbl=spanc setnz clv clc		# 2b
+CMPC3	rw,ab,ab	lbl=cmpc3 fpdok		# 29
+SCANC	0rw,1ab,2ab,3rb	lbl=scanc fpdok		# 2a
+SPANC	0rw,1ab,2ab,3rb	lbl=spanc fpdok		# 2b
 MOVTC	0rw,1ab,2rb,3ab,4rw,5ab	lbl=movtc			# 2e
 MOVTUC	0rw,1ab,2rb,3ab,4rw,5ab	lbl=movtuc fpdok		# 2f
 MOVC5	0rw,1ab,4rb,2rw,3ab	lbl=movc5 fpdok		# 2c
-CMPC5	0rw,1ab,4rb,2rw,3ab	lbl=cmpc5 setnz setc clv	# 2d
+CMPC5	0rw,1ab,4rb,2rw,3ab	lbl=cmpc5 fpdok	# 2d
 #
 BSBW	0aw#w^d(pc),2rl#pc,wl#pc,wl#-(sp)	lbl=mov move2 wback wback2 
 BRW	aw#w^d(pc),wl#pc	lbl=mov wback 			# 31
@@ -4726,8 +4804,8 @@ CMPP4	0rw,1ab,2rw,3ab	lbl=cmpp4				# 37
 EDITPC	0rw,1ab,2ab,3ab	lbl=editpc				# 38
 MATCHC	0rw,1ab,2rw,3ab	lbl=matchc fpdok			# 39
 #
-LOCC	2rb,0rw,1ab	lbl=locc clv clc setnz			# 3a
-SKPC	2rb,0rw,1ab	lbl=skpc clv clc setnz			# 3b
+LOCC	2rb,0rw,1ab	lbl=locc fpdok			# 3a
+SKPC	2rb,0rw,1ab	lbl=skpc fpdok			# 3b
 MOVZWL	rw,wl		lbl=zwl setnz clv wback			# 3c
 ACBW	rw,rw,mw,aw#w^d(pc),wl#pc lbl=acbw setnz setv wback intov	# 3d
 #

@@ -41,6 +41,12 @@ CPUTB = $(addprefix ../rtl/,$(RVAX)) cpu_tb/vax_sbi.v cpu_tb/vax_uba.v \
 
 cputb: obj_cpu/Vtb_cpu
 
+# strings interrupted again 0 to 150 clocks after each resume with PSL<FPD>:
+# fails if one resumes without a step (FPDIRQ of cpu_tb/tb_cpu.cpp); wants REFSIM
+strstep: obj_cpu/Vtb_cpu
+	cd .. && FPDIRQ=0:150 python3 tests/mmu/run.py tests/mmu/t143_strstep.s
+.PHONY: strstep
+
 obj_cpu/Vtb_cpu: $(CPUTB) cpu_tb/tb_cpu.cpp hpsdisk.h
 	verilator --cc --exe --build -j 4 -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD \
 	  -DMISTER -DCLKPERBIT=16 --public-flat-rw -I../rtl --top-module tb_cpu \

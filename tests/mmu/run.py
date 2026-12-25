@@ -39,6 +39,10 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
     ;@ disk0=pattern[:n][:ro] the image of RP07 unit 0 (disk1: unit 1) on
                              the RTL bench: a generated disk (see
                              sim/cpu_tb/tb_cpu.cpp), n sectors, read only
+    ;@ fpdirq=lo:hi          the bench interrupts each string again lo to hi
+                             clocks after it resumes with PSL<FPD> (FPDIRQ of
+                             sim/cpu_tb/tb_cpu.cpp; FPDIRQ in the environment:
+                             every test); a resume without a step fails
 
 The program runs from PSL 041F0000 (kernel mode, interrupt stack, IPL 1F) and
 must end in HALT. Both machines are compared on R0..R14, PSL, the PC after the
@@ -100,6 +104,8 @@ def directives(src):
                 d['env']['SOCHALT'] = '1'
             elif k == 'tbirq':
                 d['env']['TBIRQ'] = v
+            elif k == 'fpdirq':
+                d['env']['FPDIRQ'] = v
             elif k == 'tbdrop':
                 d['env']['TBDROP'] = v
             elif k == 'expect':
@@ -147,7 +153,7 @@ def run_ref(binf, load, start, dumps, tmp):
     return res, out
 
 
-def run_rtl(binf, load, start, dumps, clocks, disks=None):
+def run_rtl(binf, load, start, dumps, clocks, disks=None, fpdout=None):
     args = [RTL, binf, '%X' % load, '%X' % start, clocks]
     args += ['%X:%X' % (a, n) for a, n in dumps]
     # RTLARGS: more arguments for the bench, e.g. the power-up state of
@@ -157,6 +163,8 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
     for k in ('DISK0', 'DISK1', 'SOCHALT', 'TBIRQ', 'TBDROP'):
         env.pop(k, None)
     env.update(disks or {})
+    if fpdout and 'FPDIRQ' in env:
+        env['FPDOUT'] = fpdout
     out = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,
                          timeout=600, env=env).stdout
     res = {'stop': ''}
@@ -176,6 +184,10 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
             res['rdhi'] = line
         elif f[0] == 'CLOCKS':
             res['clocks'] = int(f[1])
+        elif line == 'NO PROGRESS':
+            res['noprog'] = True
+    if fpdout and os.path.exists(fpdout):
+        res['fpd'] = open(fpdout).read().splitlines()
     return res, out
 
 
@@ -210,7 +222,8 @@ def main():
                 s, sout = run_ref(binf, load, start, d['dump'], tmp)
             disks = {k.upper(): d[k] for k in ('disk0', 'disk1') if k in d}
             disks.update(d['env'])
-            r, rout = run_rtl(binf, load, start, d['dump'], d['clocks'], disks)
+            r, rout = run_rtl(binf, load, start, d['dump'], d['clocks'], disks,
+                              os.path.join(tmp, 'fpd.txt'))
         keys = ['R%d' % i for i in range(15)] + ['PSL', 'PC']
         keys += ['M%08X' % (a + 4 * k) for a, n in d['dump'] for k in range(n)]
         if d['noref']:
@@ -220,6 +233,10 @@ def main():
         if d['halt'] is not None and r.get('halt') != d['halt']:
             diffs.append('  halt code  expected %X  rtl %s' % (
                 d['halt'], '%X' % r['halt'] if 'halt' in r else '--'))
+        if r.get('noprog'):
+            diffs.append('  a string resumed 200 times without a step')
+        diffs += ['  resumes without a step: ' + x for x in r.get('fpd', [])
+                  if not re.search(r'; 0 without a step', x)]
         if 'rdhi' in r:
             diffs.append('  read above its size: ' + r['rdhi'])
         for k in keys:
@@ -238,6 +255,8 @@ def main():
                     '%08X' % rv if rv is not None else '--------'))
         ok = not diffs and 'TIMEOUT' not in r['stop']
         print('%-24s %s  (%s clocks)' % (name, 'PASS' if ok else 'FAIL', r.get('clocks', '?')))
+        for x in r.get('fpd', []) if ok and (verbose or os.environ.get('FPDIRQ')) else []:
+            print('  ' + x)
         if not ok:
             fails += 1
             print('  ref:  %s' % s['stop'])

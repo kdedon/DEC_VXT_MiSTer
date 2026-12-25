@@ -35,6 +35,13 @@
 // TRACE, "I clock" at each acknowledge. TBDROP=n: a request not acknowledged
 // after n clocks is withdrawn, the next one comes as after an acknowledge.
 // SAVPC and SAVPSL are printed too.
+// FPDIRQ=lo:hi (decimal clocks): a string instruction started in user mode is
+// interrupted 30 to 129 clocks after it starts, and again lo to hi clocks
+// after each resume with PSL<FPD>, the delay in turn for each opcode, with the
+// TBIRQ level and vector. A resume whose PC and R0 to R5 are those of the
+// last one stopped without a step; 200 in a row end the run (NO PROGRESS).
+// FPDOUT=file: a line per opcode appended there: resumes, delays, those
+// without a step, the longest wait for the interrupt.
 //
 // Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, served
 // as the HPS serves them on the board (see ../hpsdisk.h: an image file or a
@@ -44,6 +51,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <string>
@@ -189,6 +197,18 @@ int main(int argc, char **argv) {
 			irq_on = true;
 		}
 	}
+	// FPDIRQ state: fat the clock of the next request, fraise when one came
+	// for a resume; finside: the instruction in progress resumed with FPD;
+	// fstop: it stopped again with FPD
+	int flo = 0, fhi = -1, fop = 0, fdel = 0, fsame = 0;
+	bool finside = false, fstop = false;
+	uint64_t fat = 0, fraise = 0, nfirst = 0;
+	std::vector<uint32_t> fpd;
+	std::map<int, long> nres;
+	std::map<int, std::map<int, long>> none;
+	std::map<int, uint64_t> fwait;
+	if (getenv("FPDIRQ"))
+		sscanf(getenv("FPDIRQ"), "%d:%d", &flo, &fhi);
 	uint64_t irq_drop = getenv("TBDROP") ? strtoull(getenv("TBDROP"), 0, 0) : 0;
 	tb->tb_ipl = 0;
 	tb->tb_vec = irq_vec;
@@ -200,7 +220,49 @@ int main(int argc, char **argv) {
 	while (cycles - t0 < maxc) {
 		if (irq_on && cycles - t0 >= irq_at)
 			tb->tb_ipl = 0x10 | irq_ipl;
+		if (fat && cycles >= fat) {
+			tb->tb_ipl = 0x10 | irq_ipl;
+			fat = 0;
+		}
 		tick();
+		if (fhi >= 0 && tb->tb_iack) {
+			if (fraise && !fat) {
+				if (finside && (CPU(psl) >> 27 & 1)) {
+					fstop = true;
+					if (cycles - fraise > fwait[fop])
+						fwait[fop] = cycles - fraise;
+				}
+				fraise = 0;
+				finside = false;
+			}
+			if (!irq_on)
+				tb->tb_ipl = 0;
+		}
+		if (fhi >= 0 && CPU(state) == 10 && st_d != 10) {   // S_DECODE
+			finside = CPU(oldpsl) >> 27 & 1;
+			int op = CPU(cur_inst) & 255;
+			bool str = op == 0x0b || (op >= 0x28 && op <= 0x2f) || (op >= 0x39 && op <= 0x3b);
+			if (!finside && (CPU(oldpsl) >> 24 & 3) == 3 && str)
+				fat = cycles + 30 + nfirst++ % 100;
+			if (finside) {
+				std::vector<uint32_t> now = { CPU(oldpc) };
+				for (int i = 0; i < 6; i++)
+					now.push_back(CPU(general_reg)[i]);
+				if (fstop && now == fpd) {
+					none[fop][fdel]++;
+					if (++fsame >= 200) {
+						puts("NO PROGRESS");
+						break;
+					}
+				} else
+					fsame = 0;
+				fpd = now;
+				fop = op;
+				fdel = flo + nres[fop]++ % (fhi - flo + 1);
+				fat = fraise = cycles + fdel;
+				fstop = false;
+			}
+		}
 		if (irq_on && (tb->tb_iack || (irq_drop && tb->tb_ipl && cycles - t0 >= irq_at + irq_drop))) {
 			if (trace)
 				printf("%s %llu\n", tb->tb_iack ? "I" : "D", (unsigned long long)cycles);
@@ -261,6 +323,21 @@ int main(int argc, char **argv) {
 		       R->tb_cpu__DOT__rdhi_adr, R->tb_cpu__DOT__rdhi_dat,
 		       (int)R->tb_cpu__DOT__rdhi_sz);
 	printf("CLOCKS %llu\n", (unsigned long long)(cycles - t0));
+	if (const char *f = getenv("FPDOUT"))
+		if (FILE *o = fopen(f, "a")) {
+			for (auto &x : nres) {
+				long a = 0;
+				for (auto &y : none[x.first])
+					a += y.second;
+				fprintf(o, "%02x: %ld resumed, delays %d to %ld; %ld without a step", x.first,
+				    x.second, flo, std::min((long)fhi, flo + x.second - 1), a);
+				if (a)
+					fprintf(o, " at delays %d to %d", none[x.first].begin()->first,
+					    none[x.first].rbegin()->first);
+				fprintf(o, "; taken after at most %llu clocks\n", (unsigned long long)fwait[x.first]);
+			}
+			fclose(o);
+		}
 	delete tb;
 	return 0;
 }
