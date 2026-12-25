@@ -1542,6 +1542,13 @@ ediv_f2:
 	plus arg2 1	arg2			# 341
 ediv_f3:
 	minus arg2 arg1 ncond goto ediv_cmn	# 342
+# the quotient is 2**31 or more: only -2**31 fits, when the dividend's low 31 bits
+# are below the divisor
+	minus arg2 arg1	nzcond goto ediv_ovf
+	and arg4 1	zcond goto ediv_ovf
+	shl argd0 1	arg2
+	shr arg2 1	arg2
+	minus arg2 arg1	ncond goto ediv_cmn
 
 # Overflow handling
 ediv_ovf:
