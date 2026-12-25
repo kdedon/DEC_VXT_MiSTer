@@ -901,9 +901,7 @@ always @(posedge clk) begin
             D_IDLE: if (dr_pop_req & eside_ok) begin d_f <= dr_pop_f; d_st <= D_HDR; end
             D_HDR:  begin d_hdr <= fq; d_st <= D_POP2; end
             D_POP2: if (d_cnt >= FIFO_LEN) begin
-                        d_val <= 32'd0;
-                        dr_wr_pend <= (d_hdr[21:20] != 2'd3);
-                        d_st <= D_IDLE;
+                        d_st <= D_IDLE;         // the FIFO was reset: the header goes too
                     end else if (eside_ok) d_st <= D_DATA;
             D_DATA: begin
                         d_val <= fq;
