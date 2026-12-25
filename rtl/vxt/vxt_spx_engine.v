@@ -2647,7 +2647,11 @@ end
 // ======================================================================
 // Status, CSR, interrupt
 // ======================================================================
-reg [31:0] tick_bits;
+// FIFO n's bits 8+4n (free space at the threshold or above) and 9+4n (below)
+// are set when that becomes true, and at a frame's end while it is.  Setting
+// them all the time would keep an interrupt up that its handler has cleared.
+reg [31:0] tick_bits, lev_q, lev_qq;
+wire [31:0] lev_ev = lev_q & ~lev_qq & 32'h0033_3300;
 integer ti;
 always @* begin
     tick_bits = 32'h0000_0011;
@@ -2664,12 +2668,14 @@ always @(posedge clk) begin
     if (reset) begin
         csr <= 32'd0; cp_int_mask <= 32'd0; cp_int <= 32'd0; tbc_timing <= 32'd0;
         st_done <= 1'b0; st_ready <= 1'b0;
+        lev_q <= 32'd0; lev_qq <= 32'd0;
     end else begin
+        lev_q <= tick_bits;  lev_qq <= lev_q;
         if (rw_t && rw_rg == 8'h01)      csr <= csr_cmd;
         else if (st_evt & e_stream_done) csr[11] <= 1'b0;
         if (rw_t && rw_rg == 8'h05)      cp_int_mask <= rw_d;
         cp_int <= (cp_int & ~((rw_t && rw_rg == 8'h06) ? rw_w : 32'd0))
-                | (tick ? tick_bits : 32'd0) | (op_done ? 32'd2 : 32'd0) | (vbs ? 32'd8 : 32'd0);
+                | (tick ? tick_bits : 32'd0) | lev_ev | (op_done ? 32'd2 : 32'd0) | (vbs ? 32'd8 : 32'd0);
         if (rw_t && rw_rg == 8'h40)      tbc_timing <= rw_d;
         else if (h_rd0 && a_tbc && a_rg == 8'h40) tbc_timing <= tbc_timing ^ 32'h0001_4000;
         // bit 8 means idle: an MPC write clears it, and it is not set while another op is queued
