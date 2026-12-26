@@ -8,13 +8,14 @@
 //                          <29:20> 0, <19:17> monitor code
 //   0x39B00100-0x39B001FF  timing (TBC 0x100-0x11C stored, the rest read
 //                          0); 0x100 reads with bits 14 and 16 inverted on
-//                          every read (raster status, as simh has it)
+//                          every read (raster status)
 //   0x39302100 (read)      major ID in <31:28> while TBC 0x10 holds 0x400
 //                          (the probe value; other values with bit 10 set
 //                          are normal formats and STATUS reads through)
 // Everything else goes to the engine port (see vxt_spx_stub). Writes to
 // TBC 0x10 and 0x0C are also seen here: 0x10 for the ID, 0x0C bit
-// 4 (scanproc reset) drops <31> of the board register for 256 clocks.
+// 4 (scanproc reset) drops <31> of the board register while it is set and
+// 256 clocks longer.
 //
 // The timing registers hold H/V pairs (hi << 16 | lo):
 //   0x104 hsync end + 2, hsync start + 2 (4-pixel units, from the first
@@ -112,7 +113,7 @@ module vxt_spx #(
     assign eng_be    = sel;
     assign eng_wdata = wdat;
 
-    reg         sp_out;
+    reg         sp_out, sp_rst;
     reg  [7:0]  sp_cnt;
     wire [15:0] board = {sp_out, 1'b1, 10'd0, mon, 1'b0};
 
@@ -160,16 +161,18 @@ module vxt_spx #(
             fb_id  <= 1'b0;
             sp_out <= 1'b1;
             sp_cnt <= 8'd0;
+            sp_rst <= 1'b0;
         end else begin
-            if (sp_cnt != 8'd0) begin
+            if (sp_cnt != 8'd0 && !sp_rst) begin
                 sp_cnt <= sp_cnt - 8'd1;
                 if (sp_cnt == 8'd1) sp_out <= 1'b1;
             end
             if (eng_w && !eng_ack) begin
                 if (adr[7:2] == 6'h04 && sel[1:0] == 2'b11) fb_id <= wdat[15:0] == 16'h0400;
-                if (adr[7:2] == 6'h03 && sel[0] && wdat[4]) begin
-                    sp_out <= 1'b0;
-                    sp_cnt <= 8'hFF;
+                if (adr[7:2] == 6'h03 && sel[0]) begin
+                    sp_rst <= wdat[4];
+                    if (wdat[4]) sp_out <= 1'b0;
+                    if (wdat[4] || sp_rst) sp_cnt <= 8'hFF;
                 end
             end
             if (LCSPX != 0 && line && t[0][5]) begin

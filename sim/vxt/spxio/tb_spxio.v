@@ -56,6 +56,8 @@ module tb_spxio;
 	endtask
 	localparam [31:0] TBC = 32'h39B00000, RAM = 32'h39B20000;
 	integer i, fails = 0;
+	integer cyc = 0, t0;
+	always @(posedge clk) cyc <= cyc + 1;
 	reg [31:0] p, put, get, cnt;
 	function [31:0] tw(input integer k);      // overlay table at X:525C, 129 longwords
 		tw = k == 0 ? 32'h008123C0 : k == 128 ? 32'h00005191 :
@@ -186,6 +188,19 @@ module tb_spxio;
 		if (q != 32'hC0030404) begin $display("FAIL wlog frozen status %x", q); fails = fails + 1; end
 		bus(0, TBC + 32'h4004 + 8*1027, 0);
 		if (q != 1023) begin $display("FAIL wlog last entry %x", q); fails = fails + 1; end
+		// scanproc reset held 600 clocks: board <31> stays 0 while it is
+		// set and returns about 256 clocks after it is cleared
+		bus(1, TBC + 32'h0C, 32'h10);
+		repeat (600) @(posedge clk);
+		bus(0, 32'h39BC0000, 0);
+		if (q[31]) begin $display("FAIL scanproc: <31> set during reset"); fails = fails + 1; end
+		bus(1, TBC + 32'h0C, 32'h0);
+		t0 = cyc;
+		bus(0, 32'h39BC0000, 0);
+		while (!q[31] && cyc - t0 < 2000) bus(0, 32'h39BC0000, 0);
+		$display("scanproc: <31> back %0d clocks after reset cleared", cyc - t0);
+		if (cyc - t0 < 250 || cyc - t0 > 300) begin
+			$display("FAIL scanproc: <31> back after %0d clocks", cyc - t0); fails = fails + 1; end
 		$display("%s (%0d failures)", fails ? "FAIL" : "PASS", fails);
 		$finish;
 	end
