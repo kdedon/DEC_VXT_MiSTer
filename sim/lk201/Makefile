@@ -6,6 +6,9 @@
 #   make lk401    LK401 ROM: power-up, ID, extra keys, common, fn (checked)
 #   make cells401 LK401 sweep after E9, checked against the ROM's key table
 VERILATOR ?= verilator
+# a failing sim fails the target, not only the grep after tee
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 ROOT := ../..
 # BLAZE: a checkout holding the keyboard ROMs (not part of this repository)
 BLAZE ?= $(error set BLAZE)
