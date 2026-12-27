@@ -25,7 +25,7 @@ module tb_lk201;
 	logic rxd = 1'b1, txd;
 	logic [3:0] leds, beep;
 	logic lk401 = 1'b0;
-	lk201 dut (.clk, .rst_n, .osc_ce, .lk401, .rom_we, .rom_addr, .rom_data, .matrix, .rxd, .txd, .leds, .beep);
+	lk201 dut (.clk, .ce(1'b1), .rst_n, .osc_ce, .lk401, .rom_we, .rom_addr, .rom_data, .matrix, .rxd, .txd, .leds, .beep);
 
 	logic [10:0] ps2_key = '0;
 	logic [1:0]  fn_sel = 2'd0;
