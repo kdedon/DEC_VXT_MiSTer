@@ -359,7 +359,7 @@ if {[catch {
     set out [get_ports -nowarn {SDRAM_A[*] SDRAM_BA[*] SDRAM_DQ[*] SDRAM_DQML SDRAM_DQMH \
                                 SDRAM_nCS SDRAM_nRAS SDRAM_nCAS SDRAM_nWE}]
 
-    # ---- every operating condition: clk_sys slack, SDRAM paths (to f2)
+    # ---- every operating condition: clk_sys slack, worst paths per clock, SDRAM paths (to f2)
     set corners [list]
     if {[catch {set corners [get_available_operating_conditions]}]} {
         set corners [list]
@@ -385,6 +385,16 @@ if {[catch {
             if {[string is double -strict $ss]} { set seen 1; if {$ss < 0} { set met 0 } }
             if {[string is double -strict $hs]} { set seen 1; if {$hs < 0} { set met 0 } }
         }
+        # the worst paths into each clock, and the worst hold path node by node
+        foreach_in_collection c [all_clocks] {
+            if {[catch {set cn [get_clock_info -name $c]}]} continue
+            dv_report $f2 -to_clock $c -setup -npaths 3 -detail summary \
+                -panel_name "dec_vax: worst setup paths to $cn, $oc"
+            dv_report $f2 -to_clock $c -hold -npaths 3 -detail summary \
+                -panel_name "dec_vax: worst hold paths to $cn, $oc"
+        }
+        dv_report $f2 -hold -npaths 1 -detail path_only \
+            -panel_name "dec_vax: worst hold path, node by node, $oc"
         if {[dv_size $dq]} {
             dv_report $f2 -from $dq -setup -npaths 1 -detail summary \
                 -panel_name "dec_vax: SDRAM read data, setup, $oc"
@@ -474,7 +484,7 @@ if {[catch {
             -panel_name "dec_vax: worst hold paths inside clk_sys"
     }
 
-    # ---- the SDRAM paths of every corner, after them
+    # ---- the per-corner paths, after them
     if {[file exists $f2]} {
         set i [open $f2 r]
         set o [open $f a]
