@@ -1,8 +1,8 @@
-#!/bin/sh
+#!/bin/bash
 # dec_vax.sv status_menumask: the RELEASE / SPX_GREY localparams and the
 # mask expression, taken from the source, evaluated for vt-net absent and
 # present against the bits the CONF_STR prefixes expect.
-set -e
+set -e -o pipefail
 cd "$(dirname "$0")"
 SRC=../../../dec_vax.sv
 mkdir -p obj
@@ -35,4 +35,5 @@ end
 endmodule
 V
 iverilog -g2012 -o obj/tb_menumask.vvp obj/tb_menumask.v
-vvp -n obj/tb_menumask.vvp
+vvp -n obj/tb_menumask.vvp | tee obj/run.log
+grep -q '^PASS' obj/run.log

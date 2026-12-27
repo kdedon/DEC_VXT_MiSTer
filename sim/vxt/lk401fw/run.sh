@@ -1,8 +1,8 @@
-#!/bin/sh
+#!/bin/bash
 # vxt_kbd401 with the LK401 ROM (not in this repository):
 #   KROM=<23-LK401.BIN> sim/vxt/lk401fw/run.sh
 #   or BLAZE=<checkout> with the ROM at crates/lk201/src/hardware/23-LK401.BIN
-set -e
+set -e -o pipefail
 cd "$(dirname "$0")"
 KROM=${KROM:-$BLAZE/crates/lk201/src/hardware/23-LK401.BIN}
 [ -f "$KROM" ] || { echo "set KROM or BLAZE"; exit 1; }

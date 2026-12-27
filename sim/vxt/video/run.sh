@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/bin/bash
 # Build and run the VXT display unit test, one frame per display variant.
 # Output: sim/obj_vxt_video/frame_<n>.ppm
-set -e
+set -e -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 obj="$root/sim/obj_vxt_video"
@@ -12,4 +12,5 @@ nice -n 15 verilator --cc --exe --build -O2 -j 4 -Wall -Wno-UNUSEDSIGNAL \
     "$root/rtl/vxt/vxt_bt459.v" "$root/rtl/vxt/vxt_vid_sync.v" \
     "$root/rtl/vxt/vxt_vid_variant.v" \
     "$here/tb_vxt_display.cpp" -o Vtb
-timeout 1800 nice -n 15 "$obj/Vtb" "$obj/frame"
+timeout 1800 nice -n 15 "$obj/Vtb" "$obj/frame" | tee "$obj/run.log"
+grep -q '^PASS' "$obj/run.log"

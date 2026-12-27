@@ -2,6 +2,9 @@
 #   ring   the ring engine against a scripted vt-netd (one 4 KB port)
 #   vtnet  QSC channel A through vxt_vtnet
 VERILATOR ?= verilator
+# a failing sim fails the target, not only the grep after tee
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 VFLAGS := --binary --timing --timescale 1ns/1ps -O2 -Wno-fatal -Wno-lint -Wno-style
 RTL := ../../rtl
 
