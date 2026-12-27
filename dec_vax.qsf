@@ -87,3 +87,6 @@ set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_
 # The pixel clock feeds logic across the chip (terminal, video, scaler
 # input); a regional network squeezed it and the scaler next to it
 set_instance_assignment -name GLOBAL_SIGNAL "GLOBAL CLOCK" -to "emu:emu|vxt_pixclk:pixclk|altera_pll:pll_i|altera_cyclonev_pll:cyclonev_pll|divclk[0]"
+# The scaler's short pixel delays stay in registers: built as RAM blocks,
+# their clock skew into the next register missed hold at Slow -40C
+set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to "ascal:ascal"
