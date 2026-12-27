@@ -357,6 +357,7 @@ module cpu #(
 	wire [31:0]	du_rd;
 	wire [31:0]	ipr_val_tmp;
 	wire		iccs_ie;
+	reg		tmr_take;	/* the interrupt taken is the timer's */
 	wire [31:0]	con_txcs, con_rxcs, con_rxdb;	/* cons86.v */
 
 	assign ipr_val_tmp = ipr_reg[ipr_regaddr[5:0]];
@@ -372,7 +373,7 @@ module cpu #(
 		`IPR_MCESR, `IPR_CAER, `IPR_ACCS: ipr_val = 32'b0;
 		`IPR_SAVPC: ipr_val = savpc;
 		`IPR_SAVPSL: ipr_val = savpsl;
-		`IPR_INTACK: ipr_val = { 16'b0, IO_VEC_I };
+		`IPR_INTACK: ipr_val = tmr_take ? 32'hC0 : { 16'b0, IO_VEC_I };
 		`IPR_ASTLVL: ipr_val = { 29'b0, ipr_astlvl };
 		`IPR_SISR: ipr_val = { 16'b0, swint };
 		`IPR_MAPEN: ipr_val = { 31'b0, ipr_mapen };
@@ -1829,6 +1830,14 @@ initial debug = 0;
 		if (!IO_IHOLD_O)
 			intlvl_q <= intlvl;
 	wire		intrq16;
+	/* The interval timer goes before a system logic request at IPL 16. */
+	reg		intrq16_q;
+	initial tmr_take = 1'b0;
+	always @(posedge clk) begin
+		intrq16_q <= intrq16;
+		if (!IO_IHOLD_O)
+			tmr_take <= intrq16_q && intlvl == 5'h16;
+	end
 	wire		tx_intreq, rx_intreq;
 
 	/*
@@ -1840,13 +1849,13 @@ initial debug = 0;
 		    { 9'b0, intrq16, 6'b0 };
 
 	/*
-	 * Interrupt acknowledge (IPR_INTACK write, intrq microcode): level 16
-	 * is the interval timer's, any other the system logic's.
+	 * Interrupt acknowledge (IPR_INTACK write, intrq microcode): the
+	 * interval timer's or the system logic's.
 	 */
 	wire	intack = (ipr_write || state == `WRITEIPR) &&
 	    ipr_regaddr == `IPR_INTACK;
 	always @(posedge clk)
-		IO_IACK_O <= intack && ipr_regwdata[4:0] != 5'h16 && !rst;
+		IO_IACK_O <= intack && !tmr_take && !rst;
 
 	/*
 	 * The machine check frame (KA660 TM figure 3-7), read by the
@@ -1908,7 +1917,7 @@ initial debug = 0;
 		.wriccs((ipr_write || state == `WRITEIPR) &&
 		    ipr_regaddr == `IPR_ICCS),
 		.iprdb(ipr_regwdata),
-		.ack(intack && ipr_regwdata[4:0] == 5'h16),
+		.ack(intack && tmr_take),
 		.ie(iccs_ie),
 		.intrq(intrq16)
 	);

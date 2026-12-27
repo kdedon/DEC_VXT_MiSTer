@@ -464,15 +464,11 @@ intrq:
 intrq_hw:
 	and argd0 1F	argd0		# 12 make vector.  Set mod as 0.
 	and 7B 7B	crn		# IPR_INTACK
-	minus argd0 16	zcond goto intrq_tmr
-# the system logic's request: the vector it gives, then the acknowledge
+# the vector (C0 for the interval timer, else the system logic's), then
+# the acknowledge
 	plus civ 0	argd1
 	plus argd0 0	crw wipr
 	plus 0 0	goto scb_common
-# the interval timer (SCB C0): acknowledge, which clears its request
-intrq_tmr:
-	plus argd0 0	crw wipr
-	and C0 C0	argd1 goto scb_common
 
 #
 # Machine check (SCB 04, the vector must have bit 0 set): the system logic
