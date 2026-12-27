@@ -1,5 +1,5 @@
-// Frame-ring bridge between the SGEC line side and Main's generic Ethernet
-// bridge (Main_MiSTer docs/generic-net.md), over a MiSTer DDRAM port.
+// Frame-ring bridge between the SGEC line side and Main's Ethernet bridge,
+// over a MiSTer DDRAM port.
 //
 // Ring: 64-bit words at DDRAM word BASE (byte 0x30400000), little-endian,
 // byte i of a word in bits 8i+7:8i.

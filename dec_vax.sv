@@ -59,7 +59,7 @@ wire [11:0] ary_orig = (status[5:4] == 2'd1) ? 12'd4 : (status[5:4] == 2'd2) ? 1
 //  3:1     memory: 18, 16, 12, 8, 4, 2, 6, 10 MB
 //  5:4     display: 1024x768 (VX225), 1280x1024, 1024x864 (mono only)
 //  7       power-up self-test: 0 = banner only, 1 = full (configuration <2>)
-//  10:8    network interface (Main's generic-net ring): off, eth0, eth1,
+//  10:8    network interface (Main's Ethernet ring): off, eth0, eth1,
 //          wlan0, tap0, macvlan
 //  11      save the NVR image (trigger)
 //  12      halt (trigger): the halt button, into the ROM console
