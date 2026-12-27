@@ -44,13 +44,16 @@ module tb_spxio;
 
 	integer n;
 	reg [31:0] q;
+	// driven and sampled on the falling edge, so the rising edge that ends a
+	// reference sees both strobe and ack, as with a clocked master
 	task bus(input w, input [31:0] a, input [31:0] d);
 		begin
-			@(posedge clk); stb <= 1; we <= w; adr <= a; wdat <= d;
+			@(negedge clk); stb <= 1; we <= w; adr <= a; wdat <= d;
 			n = 0;
-			@(posedge clk); while (!ack) begin @(posedge clk); n = n + 1;
+			@(negedge clk); while (!ack) begin @(negedge clk); n = n + 1;
 				if (n > 100000) begin $display("FAIL bus hang %08x", a); $finish; end end
-			q = rdat; stb <= 0; we <= 0;
+			q = rdat;
+			@(negedge clk); stb <= 0; we <= 0;
 			@(posedge clk); @(posedge clk);
 		end
 	endtask
@@ -201,6 +204,46 @@ module tb_spxio;
 		$display("scanproc: <31> back %0d clocks after reset cleared", cyc - t0);
 		if (cyc - t0 < 250 || cyc - t0 > 300) begin
 			$display("FAIL scanproc: <31> back after %0d clocks", cyc - t0); fails = fails + 1; end
+		// a write without bit 4 and no reset pending leaves <31> set
+		bus(1, TBC + 32'h0C, 32'h0);
+		bus(0, 32'h39BC0000, 0);
+		if (!q[31]) begin $display("FAIL scanproc: <31> cleared by a write without bit 4"); fails = fails + 1; end
+		// a second reset during the countdown restarts it
+		bus(1, TBC + 32'h0C, 32'h10); bus(1, TBC + 32'h0C, 32'h0);
+		repeat (100) @(posedge clk);
+		bus(1, TBC + 32'h0C, 32'h10);
+		bus(0, 32'h39BC0000, 0);
+		if (q[31]) begin $display("FAIL scanproc: <31> set after a second reset"); fails = fails + 1; end
+		bus(1, TBC + 32'h0C, 32'h0);
+		t0 = cyc;
+		bus(0, 32'h39BC0000, 0);
+		while (!q[31] && cyc - t0 < 2000) bus(0, 32'h39BC0000, 0);
+		$display("scanproc: <31> back %0d clocks after a second reset cleared", cyc - t0);
+		if (cyc - t0 < 250 || cyc - t0 > 300) begin
+			$display("FAIL scanproc: <31> back after %0d clocks (second reset)", cyc - t0); fails = fails + 1; end
+		// the reset release held behind a fill: the 256 clocks count from
+		// when the engine takes the write
+		bus(1, TBC + 32'h0C, 32'h10);
+		bus(1, 32'h39001268, 0); bus(1, 32'h3900226C, 0);
+		bus(1, 32'h39002270, 32'h00272003); bus(1, 32'h39002274, 32'h601023AB);
+		bus(1, 32'h39002278, 0); bus(1, 32'h3900227C, 32'hA010E010);
+		bus(1, 32'h390023CC, 32'h012C012C); bus(1, 32'h390011EC, 32'h848B4628);
+		bus(1, 32'h39001260, 32'h03030303); bus(1, 32'h39002264, 32'h01010101);
+		bus(1, 32'h390021F0, 32'hFFFFFFFF); bus(1, 32'h3900E7B8, 32'h3F000000);
+		bus(1, 32'h390023E8, 32'h00000500); bus(1, 32'h39002208, 0);
+		bus(1, 32'h390023C0, 0); bus(1, 32'h390023C4, 32'h04000500);
+		bus(1, 32'h390011FC, 32'h0000639C); bus(1, 32'h3900D7A4, 32'h000003A0);
+		bus(1, 32'h3900D330, 0); bus(1, 32'h3900E324, 32'h00400500);
+		bus(1, TBC + 32'h0C, 32'h0);
+		$display("scanproc: reset release held %0d clocks", n);
+		if (n < 300) begin $display("FAIL scanproc: release held only %0d clocks", n); fails = fails + 1; end
+		t0 = cyc;
+		bus(0, 32'h39BC0000, 0);
+		if (q[31]) begin $display("FAIL scanproc: <31> set right after a held release"); fails = fails + 1; end
+		while (!q[31] && cyc - t0 < 2000) bus(0, 32'h39BC0000, 0);
+		$display("scanproc: <31> back %0d clocks after a held release", cyc - t0);
+		if (cyc - t0 < 250 || cyc - t0 > 300) begin
+			$display("FAIL scanproc: <31> back after %0d clocks (held release)", cyc - t0); fails = fails + 1; end
 		$display("%s (%0d failures)", fails ? "FAIL" : "PASS", fails);
 		$finish;
 	end

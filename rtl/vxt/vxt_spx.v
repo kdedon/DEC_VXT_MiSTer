@@ -167,7 +167,7 @@ module vxt_spx #(
                 sp_cnt <= sp_cnt - 8'd1;
                 if (sp_cnt == 8'd1) sp_out <= 1'b1;
             end
-            if (eng_w && !eng_ack) begin
+            if (eng_w && eng_ack) begin
                 if (adr[7:2] == 6'h04 && sel[1:0] == 2'b11) fb_id <= wdat[15:0] == 16'h0400;
                 if (adr[7:2] == 6'h03 && sel[0]) begin
                     sp_rst <= wdat[4];
