@@ -16,9 +16,9 @@ import argparse, sys
 SIZE = 0x2000
 SIG = bytes([0x55, 0xAA, 0x33, 0x0F])        # NVR 0x23-0x26
 KBD_ENC = [0x03, 0x06, 0x0A, 0x00, 0x04, 0x0E, 0x0D, 0x02,
-           0x09, 0x05, 0x0C, 0x0F, 0x0B, 0x01, 0x00, 0x00]  # ROM 0x2006700C
+           0x09, 0x05, 0x0C, 0x0F, 0x0B, 0x01, 0x00, 0x00]  # SET KBD n stores KBD_ENC[n]
 KBD_DEC = [0x03, 0x0F, 0x07, 0x00, 0x04, 0x0D, 0x01, 0x0A,
-           0x09, 0x08, 0x02, 0x0E, 0x0B, 0x06, 0x05, 0x0C]  # ROM 0x2006701C
+           0x09, 0x08, 0x02, 0x0E, 0x0B, 0x06, 0x05, 0x0C]  # the ROM's decode table: code -> n
 KBD_NAMES = ["Dansk", "Deutsch", "Deutsch (Schweiz)", "English",
              "English (British/Irish)", "Espanol", "Francais",
              "Francais (Canadien)", "Francais (Suisse Romande)", "Italiano",
@@ -29,7 +29,7 @@ SW_MAX = 0x1FA0 - SW_DATA   # stay below the ROM's 0x1FA0 limit (guess)
 
 
 def rom_defaults():
-    """What the ROM routine at 0x2004A138 writes (bytes 7-0x7F except 0x0D and
+    """What the ROM writes to an invalid NVR (bytes 7-0x7F except 0x0D and
     0x41-0x6F are cleared first)."""
     n = bytearray(SIZE)
     n[0x07] = 0x77
@@ -43,7 +43,7 @@ def rom_defaults():
 
 
 def mop_name_csum(name):
-    """ROM 0x20069F0C: one's complement of the 16-bit sum of the first
+    """The ROM's MOP load name check: one's complement of the 16-bit sum of the first
     ceil(len/2) bytes of the name."""
     b = name.encode("ascii")
     s = sum(b[:(len(b) + 1) // 2]) & 0xFFFF
@@ -51,7 +51,7 @@ def mop_name_csum(name):
 
 
 def sw_csum(data):
-    """Software (EX 0x349C0): 16-bit sum of sign-extended bytes."""
+    """The software's NVR checksum: 16-bit sum of sign-extended bytes."""
     s = 0
     for c in data:
         s += c - 256 if c >= 128 else c

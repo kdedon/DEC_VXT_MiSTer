@@ -1,10 +1,10 @@
 //============================================================================
 //  vxt_qsc.v - Philips SC26C94 quad UART (QUART) of the VXT 2000, at 0x200A0000.
 //
-//  Register model from the SC26C94 data sheet and the OpenBSD qsc driver. Registers are bytes,
+//  Register model from the SC26C94 data sheet. Registers are bytes,
 //  one per longword: register r is at byte offset 4*r, data in bits 7:0.
 //
-//  Line assignment on the VXT 2000 (qscvar.h):
+//  Line assignment on the VXT 2000:
 //    channel A (0)  serial port; the console when the workstation console
 //                   is not selected (vax_confdata bit 1 clear). 9600 8N1.
 //    channel B (1)  not wired.

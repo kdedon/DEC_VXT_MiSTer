@@ -1,5 +1,5 @@
 // Unit test for vxt_sgec: memory model with variable DMA latency, line-side
-// models, and a driver sequence following OpenBSD sgec.c (VXT quirks).
+// models, and a driver sequence as VXT software programs the SGEC.
 #include "Vvxt_sgec.h"
 #include "verilated.h"
 #include <cstdio>
@@ -108,7 +108,7 @@ static uint32_t rcsr(int off) {
 }
 static void delay(int n) { while (n--) tick(); }
 
-// ---------------- driver (after sgec.c) ----------------
+// ---------------- driver ----------------
 enum {
 	CSR0 = 0, CSR1 = 4, CSR2 = 8, CSR3 = 12, CSR4 = 16, CSR5 = 20, CSR6 = 24, CSR10 = 40,
 	NICSR0_MBO = 0x1fff0003, NICSR5_ID = 0x80000000, NICSR5_SF = 0x40000000,

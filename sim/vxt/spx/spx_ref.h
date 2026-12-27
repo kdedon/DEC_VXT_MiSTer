@@ -1,4 +1,4 @@
-/* Reference model of the SPX drawing core. */
+/* Reference model of the SPX drawing core, from open-simh vax4xx_ve.c (licence in spx_ref.c). */
 #ifndef SPX_REF_H
 #define SPX_REF_H
 #include <stdint.h>

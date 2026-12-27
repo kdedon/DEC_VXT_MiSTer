@@ -5,9 +5,7 @@ directly by the ROM (host-based mode), and what scripts/mister/vxtboot.py
 serves.
 
 Sources: VXT V2.1 kit manuals, LASTport Architecture Specification
-EK-LASTP-AS-001 (bitsavers), and the image itself: kernel = file bytes
-0-0x6CA00 (offsets "K:"), payload = the unpacked sjk1 container at 0x6CA00
-(offsets "P:").
+EK-LASTP-AS-001 (bitsavers), and the image itself.
 Tags: [DOC] manual, [IMG] read from the image, [G] guess.
 
 ## What the image does at startup

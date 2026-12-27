@@ -185,8 +185,8 @@ Newest first.
   those rows again. The engine draws every rectangle as sent; with GXxor the
   overlapping rows are drawn twice.
 - **Why:** the overlap comes from the server's loop, not the engine.
-  Clipping is set once to the glyph box, and the SPX clips per pixel with
-  clipped rows still counting toward the height, so hardware draws the same.
+  Clipping is set once to the glyph box; if the SPX clips per pixel with
+  clipped rows still counting toward the height, it should draw the same.
 
 ## ImageText background only inside the font box
 
