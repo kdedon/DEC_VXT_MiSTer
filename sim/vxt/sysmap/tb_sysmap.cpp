@@ -168,7 +168,7 @@ int main(int argc, char **argv) {
 	CHECK(wr32(0x200C2000, 8) && wr32(0x200C3000, 0xC), "par write");
 	CHECK(d->par2_out == 8 && d->par3_out == 0xC, "par out %X %X", d->par2_out, d->par3_out);
 	CHECK(rd32(0x200C5000) == 0x0C, "status");
-	// I/O reset: 0 three times then FF three times (R:1ACC), one pulse
+	// I/O reset: 0 three times then FF three times, one pulse
 	int pulses = 0;
 	for (int i = 0; i < 6; i++) {
 		uint32_t x;
@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
 	CHECK(wr32(0x200C7000, 7) && rd32(0x200C7000) == 7 && d->eth_port == 7, "eth port 7");
 	CHECK(wr32(0x200C7000, 5) && (rd32(0x200C7000) & 2) == 0 && d->eth_port == 5, "eth port 5");
 	CHECK(rd32(0x200C8000) == 0xEEEEEEEE, "200C8000 unmapped");
-	// cache diagnostic space as the CACHE test uses it (R:11124, R:11220):
+	// cache diagnostic space as the CACHE test uses it:
 	// per bank, fill data and tags, read back, complement bytewise
 	for (int b = 0; b < 8; b++) {
 		CHECK(wr32(0x20150800, 1u << b), "bank select");

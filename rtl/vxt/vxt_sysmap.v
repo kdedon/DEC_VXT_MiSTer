@@ -487,7 +487,7 @@ module vxt_sysmap #(
 	wire       nvr_sel = live && rgn == R_NVR && !nvr_ack;
 	wire [12:0] nvr_a = a[14:2];
 
-	// Power-up contents: the ROM's own defaults (R:A138), as a battery-backed
+	// Power-up contents: the ROM's own defaults, as a battery-backed
 	// part would hold them. A blank NVR fails the self-test with code 4
 	// (byte 0x0D not 0x55), "bad battery".
 	initial begin : nvr_init

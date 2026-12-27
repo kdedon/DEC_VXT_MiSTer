@@ -1,10 +1,9 @@
-; t65_ldpks - LDPCTX on the kernel stack, as NetBSD's return from a soft
-; interrupt does it (sys/arch/vax/vax/subr.S, softint_process: the soft
-; interrupt's process gives the CPU back with MTPR PCBB, LDPCTX, REI on its
-; own kernel stack). The SRM (6.4) leaves LDPCTX with PSL<IS> clear
-; UNDEFINED; the reference simulator then leaves ISP alone and only takes
-; the new process's kernel stack, and so does the core: SP goes into ISP
-; only from the interrupt stack. A software interrupt on the interrupt
+; t65_ldpks - LDPCTX on the kernel stack, as an OS may return from a soft
+; interrupt: the soft interrupt's process gives the CPU back with MTPR
+; PCBB, LDPCTX, REI on its own kernel stack. The SRM (6.4) leaves LDPCTX
+; with PSL<IS> clear UNDEFINED; the core leaves ISP alone and only takes
+; the new process's kernel stack: SP goes into ISP only from the interrupt
+; stack. A software interrupt on the interrupt
 ; stack afterwards shows where ISP is (R7: its SP, 8 below ISP).
 ;@ dump=1C000:18 dump=1C100:18
 	.include "mmsetup.inc"
@@ -46,7 +45,7 @@ pb_r:	movl	r1, (r0)+
 	mtpr	#PCB_A, #PCBB
 	ldpctx
 	rei
-; process A, kernel stack at F000: hand over to process B as NetBSD does,
+; process A, kernel stack at F000: hand over to process B
 ; with LDPCTX on the kernel stack
 proc_a:	subl2	#^x40, sp			; something on A's kernel stack
 	mtpr	#PCB_B, #PCBB

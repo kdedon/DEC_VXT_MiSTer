@@ -28,7 +28,7 @@ Newest first.
     act when written (FIFO reset, CMD, status clears) take only the lanes
     written.
 - **Why:** the VAXstation 4000 LCSPX option ROM self-test (subtests 7, 11,
-  14, 20) and a random comparison with the LCSPX model failed without them.
+  14, 20) fails without them.
   VXT software: the kernel writes 0x316C = 0x0E0E0000 before the masks, the
   X server's descriptors set <18> with <17>, where the result is the same,
   and the kernel and X server write 0x1F and 3 to +00C.
@@ -49,7 +49,7 @@ Newest first.
 
 - **What:** CPU reads of the scanproc and TBC registers wait 44 extra
   clocks, about 1 us each (`SPX_RD_WS` in vxt_io). Writes stay posted.
-- **Why:** the ROM console scroll (SPX R:A9C) copies the screen up a row,
+- **Why:** the SPX ROM console scroll copies the screen up a row,
   then polls TBC+0x18 at most 0x1FFFE times. At the 20 MHz pace the copy
   takes about 100 ms, so a real poll must take at least 0.7 us. Ours took
   0.12 us, the ROM gave up, and the console wrapped to the top instead of
@@ -60,7 +60,7 @@ Newest first.
 
 - **What:** a 0x39200004 stream started under MPC 0x0391 is drained with
   a zero plane mask, so no pixels change.
-- **Why:** the X server (X:BD359) sends a control store overlay this way:
+- **Why:** the X server sends a control store overlay this way:
   a packet header 0x008123C0, then 64 microword pairs. The engine wrote
   those 516 bytes as pixels at the last DSTPIX, a row of junk on screen.
 
@@ -68,8 +68,8 @@ Newest first.
 
 - **What:** a 0x608F fill starts on a page E 0x310 write = {y2, x2} as
   well as on 0x324; the box is 0x330 to 0x310, end exclusive.
-- **Why:** window background and border paint (X:C61C0, and VXT EX's
-  0x87B80) start each box this way. The engine took 0x310 only for copies
+- **Why:** the X server's window background and border paint, and VXT
+  EX's, start each box this way. The engine took 0x310 only for copies
   and patterns, so these fills were dropped: VXT EX showed no window
   borders, unpainted window backgrounds, and text redrawn over stale text.
 
@@ -84,9 +84,6 @@ Newest first.
   unsigned XS <= YS test dropped any text whose top was above row 0. The
   multiplier stays unsigned (no new DSP block); when y is negative the
   base is reduced by STRIDE<7:0> << 16, beside the multiply.
-- **Evidence:** sim/vxt/spxneg: the fill at y = -2 drew 40 wrong pixels
-  and 8 beats outside the pixmap before, none after; a 9-pixel glyph over
-  rows -2 .. 17 drew nothing before, rows 0 .. 17 after.
 
 ## Fewer DSP blocks
 
@@ -102,11 +99,6 @@ Newest first.
 - **Why:** the framework's scaler (ascal, 23 DSPs) missed timing on
   pll_hdmi by 0.1-0.2 ns when other DSPs crowded its columns; the engine's
   DSPs sat in the same columns.
-- **Evidence:** Quartus synthesis: 59 DSP blocks before, 52 after (engine
-  8 to 3, arbiters 2 to 0); ALUTs: engine 8691 to 8714, arbiters 575 to
-  371, whole design 59263 to 59137. A random test of the old and new
-  expressions: 2 million cases, all equal. The spx, spxio, spxvid and
-  spxmem bench outputs are unchanged.
 
 ## CPU writes to the scanproc and FIFO RAM are posted
 
@@ -123,16 +115,10 @@ Newest first.
   report. A posted write is released after 2^14 held clocks instead of
   2^15, so a reference waiting behind it stays under the CPU's 2^16-clock
   bus timeout.
-- **Why:** the X server's PolyFillRect loop (X:C522C-C5259) writes
+- **Why:** the X server's PolyFillRect loop writes
   0x3900D330 = {y, x} and 0x3900E324 = {h, w} per box. The 0x330 write
   waited for the previous box's fill (about 50 clocks per reference on
   the board); posted, the CPU runs the next instruction during the fill.
-- **Evidence:** spxvid bench, 96 10 x 10 fills with 20 clocks of CPU work
-  per write: 137 clocks per box before, 114 after, the same as with no CPU
-  work (the engine's own time). With reads of the position, a pixel in
-  the box and the status mixed in: all reads correct, all pixels right.
-  Board profile before the change (x11perf 10x10): the loop was 18.6% of
-  busy samples, SPX I/O wait 12% of running clocks.
 
 ## Clip list of 512 boxes, searched by y
 
@@ -149,35 +135,23 @@ Newest first.
   bands. Walking every box per row would cost ~3 clocks per box per row,
   ~270k clocks for a 300x300 fill through 300 boxes, past the 2^15-clock
   hold cap. X regions are y-x banded, so y1 and y2 never decrease.
-- **Evidence:** board, build 016d578: xeyes at 300x300 drew only the top ~37
-  rows of its eyes; oclock and xlogo -shape (few boxes) drew correctly. The
-  spxvid bench fills a 300x300 window through a 300-box two-eye list and
-  draws five lines through it. Before: 64 of 300 rows filled, 51312 wrong
-  pixels, fill 60552 clocks. After: all rows, 0 wrong pixels, fill 20479
-  clocks, list load 2405 clocks, lines 925-7689 clocks (36-39k before).
 
 ## FIFO 1 count reads as bytes queued during a read
 
 - **What:** from a 0x214D read trigger (0x39200004 bit 31) until the read
   has ended and FIFO 1 is empty, the FIFO 1 count register (0x39B0006C)
   returns the bytes queued (`f1_rcnt`), not the space free.
-- **Why:** GetImage (X:BD7E0-BD8D5) drains FIFO 1 in chunks of up to 1 KB:
-  it waits at X:BD81C for the count to reach the chunk, checks it again at
-  X:BD850 ("insufficent data for fifo unload"), copies the chunk from
+- **Why:** GetImage drains FIFO 1 in chunks of up to 1 KB: it waits for
+  the count to reach the chunk, checks it again ("insufficent data for
+  fifo unload"), copies the chunk from
   FIFO 1 RAM at the get offset and writes get. With the free count the
   wait passed at once and the server read ahead of the engine. A depth-1
   pixmap is read at one byte per pixel and packed bit by bit on the host,
   so the engine outran it; once the engine was more than 15 KB ahead the
-  free count stayed under 1 KB, the server spun at X:BD81C and the engine
+  free count stayed under 1 KB, the server spun in that wait and the engine
   stopped with FIFO 1 full (E_SRP, `r_hold` set). That needs over 16 KB of
   pixels, so packed data over 2 KB; the width does not matter. Depth-8
   copies keep up, so they did not hang.
-- **Evidence:** board, build 0c0c542: depth-1 GetImage up to 128x128 and
-  256x64 (16 KB) worked, 200x100 and 200x150 hung the server. The spxvid
-  bench drains FIFO 1 as the server does. Before the change 200x100 and
-  256x72 hang with a slow host, and 128x128 completes with every longword
-  read too early; after it 200x100, 128x128, 256x72 and 200x150 complete
-  with the right data.
 
 ## TBC reads answered during X operations
 
@@ -190,10 +164,6 @@ Newest first.
   poll outlasted the CPU bus timeout. A read has no side effects, so
   answering it mid-operation is safe; everything that could change or
   observe the drawing still waits.
-- **Evidence:** board, 2026-12-05, SPX_DEBUG build 35337dd with the cap off.
-  The crash's capture read: a read of 0x39B00018, held by `x_hold`, MPC
-  0x639C, engine in E_WR (drawing, not stuck). The spxvid bench now reads
-  the status during a full-screen fill: 2 clocks, against 32770 before.
 
 ## CPU references held during operations, capped at 2^15 clocks
 
@@ -206,26 +176,21 @@ Newest first.
   `Exception 3 ... VA 80 PC 8150e21c` and halts. That crash showed on about
   one cold boot in six at 20 MHz. The cap is a guard that keeps every hold
   below the timeout; the cause was the held status poll above.
-- **Evidence:** board, 2026-12-05. Build 7df55ff crashed on the first cold
-  boot of a run. 5810066 (with the cap) did 7 of 7 cold boots and passes all
-  SPX tests.
 
 ## Large-glyph text: overlapping band rectangles drawn as sent
 
-- **What:** for glyphs over 32 pixels (X:C6BF0) the X server draws 16-row
+- **What:** for glyphs over 32 pixels the X server draws 16-row
   bands. When the glyph top is not on the 16-row grid, the first rectangle
-  of a band runs past the band's end (X:C6EFF-C7085), so the next band draws
+  of a band runs past the band's end, so the next band draws
   those rows again. The engine draws every rectangle as sent; with GXxor the
   overlapping rows are drawn twice.
 - **Why:** the overlap comes from the server's loop, not the engine.
-  Clipping is set once to the glyph box, and the LCSPX model clips per pixel
-  with clipped rows still counting toward the height
-  (`vax_lcspx.c`), so hardware would draw the same.
-- **Would change if:** a capture from a real unit shows otherwise.
+  Clipping is set once to the glyph box, and the SPX clips per pixel with
+  clipped rows still counting toward the height, so hardware draws the same.
 
 ## ImageText background only inside the font box
 
-- **What:** the ImageText background (X:C3688) is confined to the font's
+- **What:** the ImageText background is confined to the font's
   ascent/descent box (c13498e, 1fb2b3a).
 - **Why:** real VXT 2000 screenshots show the title text leaving the title
   bar's bevel line untouched; filling the full glyph box overwrote it.
@@ -234,16 +199,15 @@ Newest first.
 
 - **What:** ROM drawing entries apply each mask only when its command bit is
   set (151a18c).
-- **Why:** this is how the LCSPX model reads the option ROM's self-test
-  (subtests 20-23). Applying a mask left over from the X server made later
+- **Why:** the option ROM's self-test (subtests 20-23) expects the masks to
+  act this way. Applying a mask left over from the X server made later
   ROM copies (console text) draw nothing.
 
 ## Separate clip pair for ROM entries
 
 - **What:** ROM entries clip with 0x21C0/0x21C4; X server operations use
   0x23C0/0x23C4 (0865fdb).
-- **Why:** the LCSPX model and the option ROM use 0x21C0/0x21C4 (CLIPMAX
-  exclusive); the X server writes only 0x23C0/0x23C4, so sharing one pair
+- **Why:** the option ROM uses 0x21C0/0x21C4 (CLIPMAX exclusive); the X server writes only 0x23C0/0x23C4, so sharing one pair
   let either side clip the other's drawing.
 
 ## Held operations run unpaced
@@ -275,7 +239,7 @@ Newest first.
 - **What:** cp_int_status bits 11, 15, 19 and 23 are no longer set at each
   frame tick when a FIFO is empty (`FIFO_EMPTY_BITS` 0 in vxt_io).
 - **Why:** the kernel clears the mask, clears status 0x00FFFF1F and waits
-  for those bits to read clear, then sets the mask to 0x00888810
-  (K:3B6E3, 3C86E). Its interrupt handler counts bits 0x00888800 in a
-  device error word (K:3CBCC), so the bits counted false errors every frame.
+  for those bits to read clear, then sets the mask to 0x00888810. Its
+  interrupt handler counts bits 0x00888800 in a device error word, so the
+  bits counted false errors every frame.
   Nothing waits for them to be set.

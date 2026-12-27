@@ -37,9 +37,9 @@
 //            clear, but for <16>, which is the Massbus ATTN line itself
 //            (the drives' ATA bits): TD table 3-6 gives it no other way
 //            to clear, and it goes when the drives' ATA bits are cleared
-//            (NetBSD's and 4.3BSD's interrupt routines write SR back
-//            before they clear AS, and a bit that stayed would interrupt
-//            again with nothing to do)
+//            (an interrupt routine may write SR back before it clears
+//            AS, and a bit that stayed would interrupt again with
+//            nothing to do)
 //    0C VAR  <16:9> map pointer, <8:0> byte offset
 //    10 BCR  <31:16> Massbus byte counter (read only), <15:0> SBI byte
 //            counter; a write loads the 2's complement of the byte count

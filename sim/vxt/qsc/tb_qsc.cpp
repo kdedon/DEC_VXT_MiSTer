@@ -282,7 +282,7 @@ int main(int argc, char **argv) {
 	CHECK(rd(CIR) == 0x00 && !m->irq, "no interrupt: CIR=%02x", rd(CIR));   // type 000 (ROM QDZ test)
 	printf("bidding: ok\n");
 
-	// --- counter/timers, power-up sequence of the boot ROM (R:1AF6)
+	// --- counter/timers, power-up sequence of the boot ROM
 	enum { CTUAB = 6, CTLAB = 7, CTUCD = 0x16, CTLCD = 0x17, ACRCD = 0x14,
 	       STARTAB = 0x0e, STOPAB = 0x0f, STARTCD = 0x1e, STOPCD = 0x1f };
 	io1a_half = 50;                                    // 500 kHz on I/O1a
@@ -295,7 +295,7 @@ int main(int argc, char **argv) {
 	rd(STARTAB);
 	CHECK(!(rd(ISRCD) & 8) && !(rd(ISRAB) & 8), "C/T ready after start");
 
-	// delay(ms) at R:184AC: stop, start, stop, then poll ISRcd[3]; restart per tick
+	// the ROM's delay(ms): stop, start, stop, then poll ISRcd[3]; restart per tick
 	rd(STOPCD); rd(STARTCD); uint64_t t0 = cyc; rd(STOPCD);
 	for (int k = 0; k < 3; k++) {
 		while (!(rd(ISRCD) & 8)) {}
@@ -321,7 +321,7 @@ int main(int argc, char **argv) {
 	CHECK(!m->irq, "C/T cd interrupt cleared by stop");
 	wr(IMRCD, 0); wr(ICR, 0x3e);
 
-	// C/T ab counts I/O1a edges down from 0xFFFF; the ROM reads CTU, CTL, CTU (R:17A5C)
+	// C/T ab counts I/O1a edges down from 0xFFFF; the ROM reads CTU, CTL, CTU
 	int u = rd(CTUAB), l = rd(CTLAB), u2 = rd(CTUAB);
 	int cnt = u == u2 ? (u << 8 | l) : -1;
 	int want = 0xffff - (int)((cyc - ab0) / 100);
@@ -343,9 +343,9 @@ int main(int argc, char **argv) {
 	rd(STOPAB);
 	printf("counter/timers: ok\n");
 
-	// --- change of state, the ROM's parallel port interrupt test (R:A580):
+	// --- change of state, the ROM's parallel port interrupt test:
 	// ACK on I/O0c (ipr_cd[0]); ICR 2, ACRcd |= 1, IMRcd = 80; vector 0x218
-	// (IVR 0x80, type 001, channel c); the handler (R:A6E6) reads CIR, GIBCR,
+	// (IVR 0x80, type 001, channel c); the handler reads CIR, GIBCR,
 	// GICR, then IPCRcd, and expects type 1, one or two interrupts and IPCR[4].
 	io1a_half = 0;
 	wr(ACRAB, 0); wr(ACRCD, 0x60); wr(IMRAB, 0); wr(IMRCD, 0); wr(ICR, 0x3e);
@@ -379,19 +379,19 @@ int main(int argc, char **argv) {
 	auto delay = [&](int ms) { for (int k = 0; k < ms * 50000; k += 100) { run(100); service(); } };
 
 	m->ipr_ab = 0; m->ipr_cd = 0x7f; run(10000);
-	m->ipr_cd = 0x7e;                                  // R:A5C6: data 0xFF, ACK low
-	rd(ACRCD);                                         // R:A5D0
-	wr(ICR, 0x02); wr(ACRCD, 0x61); wr(IMRAB, 0); wr(IMRCD, 0x80);   // R:A748
+	m->ipr_cd = 0x7e;                                  // data 0xFF, ACK low
+	rd(ACRCD);
+	wr(ICR, 0x02); wr(ACRCD, 0x61); wr(IMRAB, 0); wr(IMRCD, 0x80);
 	delay(10);                                         // the late change interrupts here
-	n_int = 0;                                         // R:A628
+	n_int = 0;
 	m->ipr_cd = 0x7f; delay(20);                       // data 0, ACK high
 	m->ipr_cd = 0x7e; delay(10);                       // data 0xFF, ACK low
 	CHECK(bad == 0 && (n_int == 1 || n_int == 2) && (last_ipcr & 0x10), "PRL COS: %d interrupts, %d bad, IPCR %02x", n_int, bad, last_ipcr);
 	CHECK(n_int == 2, "PRL COS: %d interrupts", n_int);
 	wr(IMRCD, 0); wr(ACRCD, 0x60); rd(ACRCD);
 
-	// SPX interrupt on I/O0d (ipr_cd[2], active low), the VXT kernel's setup
-	// (K:3B538): ICR 2, ACRcd 0x64, IVR 0x80, IMRcd 0x80; vector 0x218, IPCR[6]
+	// SPX interrupt on I/O0d (ipr_cd[2], active low), the VXT kernel's setup:
+	// ICR 2, ACRcd 0x64, IVR 0x80, IMRcd 0x80; vector 0x218, IPCR[6]
 	wr(ICR, 0x02); wr(ACRCD, 0x64); wr(IMRCD, 0x80); rd(ACRCD);
 	m->ipr_cd = 0x7a; run(6000);
 	CHECK(m->irq, "SPX COS irq");

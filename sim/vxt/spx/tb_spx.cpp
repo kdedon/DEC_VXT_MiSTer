@@ -2,14 +2,14 @@
 //  * ROM vectors: the SPX option ROM's own trapezoid/vector self-test results
 //    (rom_vectors.json, from tools/spx_rom_vectors.py), plus its mask,
 //    stipple, opaque-stipple, GX and stream checks.
-//  * simh (spx_ref.c) for register/FIFO/stream/direct-access behaviour and
-//    for the fills/copies where simh agrees with the ROM: GXcopy, full masks,
-//    per-lane-equal FG, pitch 1280, Y increment, XE <= 1280, YE <= 2048, no
-//    in-row overlap.  simh adds y*1280+x to DSTPIX and zeroes it when
-//    COMMAND bit 10 is set; the bench hands simh DSTPIX - (YS*1280+XS) with
-//    bit 10 clear so both address the same pixels.
+//  * the reference model (spx_ref.c) for register/FIFO/stream/direct-access
+//    behaviour and for the fills/copies where it agrees with the ROM: GXcopy,
+//    full masks, per-lane-equal FG, pitch 1280, Y increment, XE <= 1280,
+//    YE <= 2048, no in-row overlap.  The model adds y*1280+x to DSTPIX and
+//    zeroes it when COMMAND bit 10 is set; the bench hands it
+//    DSTPIX - (YS*1280+XS) with bit 10 clear so both address the same pixels.
 //  * m2_*: a model of the ROM-derived semantics (header of the RTL) for
-//    everything simh gets wrong: STRIDE, directions, all 16 GX functions,
+//    everything the reference model gets wrong: STRIDE, directions, all 16 GX functions,
 //    32-bit masks and lanes, stipples, trapezoids, vectors, no clipping,
 //    memmove within a row.
 #include "Vvxt_spx_engine.h"
@@ -81,7 +81,7 @@ static uint32_t bus(bool w, uint32_t pa, uint32_t d, int be = 0xF) {
 // ---- ROM-semantics model ----
 static uint32_t sh[256];           // scanproc registers as written
 static uint32_t m2_int;            // its cp_int_status bit 1
-static bool simh_mode = true;      // MPC writes go to simh (else to m2)
+static bool ref_mode = true;      // MPC writes go to the reference model (else to m2)
 enum { R_MAIN3 = 0x67, R_XS = 0x74, R_YS, R_XE, R_YE, R_DST, R_SRC, R_STRIDE, R_CMD, R_SM, R_DM,
        R_MPC = 0x7F, R_FG = 0x98, R_BG = 0x99, R_DL = 0x9C, R_SL = 0xF2, R_SR = 0xF3 };
 static int s16(uint32_t v) { return (int16_t)(v >> 16); }
@@ -211,7 +211,7 @@ static void W(uint32_t pa, uint32_t v) {
         uint32_t rg = (pa >> 2) & 0xFF;
         sh[rg] = v;
         if (rg == R_MPC) {
-            if (!simh_mode) { m2_mpc(v); return; }
+            if (!ref_mode) { m2_mpc(v); return; }
             uint32_t m = v & 0xFFFF;
             if (m == 0x201F) m = 0x001F;
             if (m == 0x201E) m = 0x0053;
@@ -257,13 +257,13 @@ static void done_check(const char *what) {
     W(TBC + 0x18, 0xFFFFFFFF);
 }
 
-// NetBSD SPXg_blkset / SPXg_blkcpy sequences (spx.c)
+// host driver block fill / copy sequences
 static void nb_fill(int x, int y, int w, int h, int c, uint32_t mpc) {
     uint32_t temp = ((R(TBC + 0x10) & 0xc0) << 24) | ((R(TBC + 0x10) & 0x3f) << 24);
     S(CMD, 0x84884608); S(XS, x << 16); S(YS, y << 16); S(XE, (x + w) << 16); S(YE, (y + h) << 16);
     S(STRIDE, (1280 << 16) | 1280); S(DLOOP, 0x20102003); S(SMASK, 0xFFFFFFFF);
     S(DST, temp + y * 1280 + x); S(FG, c * 0x01010101u); S(MPC, mpc);
-    W(TBC + 0x18, 0xFFFFFFFF);   // NetBSD clears status right after MPC
+    W(TBC + 0x18, 0xFFFFFFFF);   // clear status right after MPC
     int n = 0; while (!(R(TBC + 0x18) & 2)) if (++n > 10000000) { printf("FAIL fill done\n"); fails++; break; }
 }
 static void nb_copy(int sx, int sy, int dx, int dy, int w, int h, uint32_t mpc, uint32_t dir = 0) {
@@ -351,9 +351,9 @@ int main(int argc, char **argv) {
     t->reset = 0; tick();
     sh[R_DM] = 0xFFFFFFFF;
 
-    // ---------------- ROM console text from reset (R:858, DSTMASK never written) ----------------
+    // ---------------- ROM console text from reset (DSTMASK never written) ----------------
     {
-        simh_mode = false;
+        ref_mode = false;
         const uint32_t F = 0x200000;   // font: 12x21 glyphs, pitch 16, stride 336, plane 1
         for (uint32_t i = 0; i < 64 * 336 + 16; i++) fbset(F + i, (rnd() & ~2u) | (rnd() & 1 ? 2 : 0), 1);
         const int idx[] = {54, 56, 52, 0, 54, 17, 14, 21};   // "VXT V1.5"
@@ -372,13 +372,13 @@ int main(int argc, char **argv) {
         }
         printf("rom text from reset: %d pixels bad\n", tb);
         fails += tb;
-        simh_mode = true;
+        ref_mode = true;
     }
 
-    // ---------------- ROM console scroll (SPX R:A9C): copy up one row, then
+    // ---------------- SPX ROM console scroll: copy up one row, then
     // bisb2 #2 on TBC+0x18, then poll bit 1 up to 0x1FFFE times
     {
-        simh_mode = false;
+        ref_mode = false;
         const uint32_t B = 0x300000, H = 22, ROWS = 46;
         for (uint32_t i = 0; i < 1280 * H * ROWS; i++) fbset(B + i, rnd(), 1);
         std::vector<uint8_t> want(mem + B + H * 1280, mem + B + H * 1280 + 1280 * H * (ROWS - 1));
@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
         while (!(R(TBC + 0x18) & 2) && cyc - c0 < 20000000) ;
         printf("rom scroll: copy done after %llu clk\n", (unsigned long long)(cyc - c0));
         t->speed = 0;
-        simh_mode = true;
+        ref_mode = true;
         W(TBC + 0x18, 0xFFFFFFFF);
     }
 
@@ -441,7 +441,7 @@ int main(int argc, char **argv) {
                R(0x39BF0008) >> 16, 0x38000000 + R(0x39BF000C));
         fails += bad;
         W(0x39BF0000, 0);
-        // TBC init as the kernel does (K:3C4AB): FIFO resets, CMD 0x80 then 8, masks
+        // TBC init as the kernel does: FIFO resets, CMD 0x80 then 8, masks
         W(TBC + 0x0C, 0x1F); W(TBC + 0x0C, 0); W(TBC + 0x04, 0x80); W(TBC + 0x04, 8);
         W(TBC + 0x14, 0x00FFFF1F);
         W(0x39302000, 0x00FF0000); W(0x39302090, 0x00FF0000); W(0x39302190, 0x00080000);
@@ -453,7 +453,7 @@ int main(int argc, char **argv) {
 
     // ---------------- microcode load (kernel table format) ----------------
     {
-        simh_mode = false;
+        ref_mode = false;
         uint64_t uw[64];
         for (int i = 0; i < 64; i++) {
             uw[i] = ((uint64_t)rnd() << 32 | rnd()) & 0xFFFFFFFFFFFFull;
@@ -491,7 +491,7 @@ int main(int argc, char **argv) {
 
     // ---------------- ROM self-test vectors ----------------
     {
-        simh_mode = false;
+        ref_mode = false;
         int tb05 = 0, tb67 = 0, vb = 0;
         for (int i = 0; i < 8; i++) {
             int b = rom_trap(i);
@@ -596,8 +596,8 @@ int main(int argc, char **argv) {
         W(TBC + 0x18, 0xFFFFFFFF);
     }
 
-    // ---------------- NetBSD sequences (simh agrees) ----------------
-    simh_mode = true;
+    // ---------------- block fill / copy sequences (reference agrees) ----------------
+    ref_mode = true;
     nb_fill(0, 0, 1280, 1024, 0x00, 0x2019);  check("nb fill screen");
     nb_fill(100, 50, 8, 16, 0x5A, 0x2019);    check("nb fill char");
     nb_fill(3, 900, 1277, 3, 0xC3, 0x23AE);   check("vms fill");
@@ -606,19 +606,19 @@ int main(int argc, char **argv) {
     nb_copy(17, 1100, 5, 1200, 333, 77, 0x00A9);        check("nb copy");
     nb_copy(9, 300, 5, 300, 200, 20, 0x23CB);           check("copy overlap left");
     nb_copy(40, 400, 40, 401, 64, 30, 0x23CB);          check("copy overlap down, Y increment (smear)");
-    // directions (simh ignores them): spx_blkcpy overlaps
-    simh_mode = false;
+    // directions (the reference ignores them): block copy overlaps
+    ref_mode = false;
     nb_blkcpy(5, 300, 9, 300, 200, 20);   check("blkcpy overlap right (X decrement)");
     nb_blkcpy(40, 400, 40, 401, 64, 30);  check("blkcpy overlap down (Y decrement)");
     nb_blkcpy(40, 500, 37, 520, 600, 30); check("blkcpy down-left");
     nb_copy(5, 300, 9, 300, 200, 20, 0x201A); check("copy overlap right, X increment (row memmove)");
-    // GXxor (simh skips DESTLOOP 0x2006)
+    // GXxor (the reference skips DESTLOOP 0x2006)
     S(SMASK, 0xFFFFFFFF);
     op_fill(0x84884608, 10, 10, 300, 40, 10 * 1280 + 10, 0x77777777, 0x00002006, 0x2019); check("fill gx xor");
     done_check("fill xor done");
 
-    // ---------------- random fills / copies where simh agrees ----------------
-    simh_mode = true;
+    // ---------------- random fills / copies where the reference agrees ----------------
+    ref_mode = true;
     S(STRIDE, 1280 << 16 | 1280);
     int nf = 0, nc = 0;
     for (int it = 0; it < 300; it++) {
@@ -651,21 +651,21 @@ int main(int argc, char **argv) {
                 if (s + span > CMP) s = CMP - span;
                 src = (uint32_t)s;
                 delta = (int32_t)((dst & 0xFFFFFF) - src);
-                if (!(delta > 0 && (uint32_t)delta < w)) break;    // simh smears in-row overlaps
+                if (!(delta > 0 && (uint32_t)delta < w)) break;    // the reference smears in-row overlaps
             } while (1);
             src |= rnd() & 0xFF000000;
             op_copy(cmd, xs, ys, xe, ye, dst, src, 0xFFFFFFFF, 0xFFFFFFFF, rnd() & 1 ? 0x23CB : 0x00A9);
             nc++;
         }
-        char what[64]; snprintf(what, sizeof what, "simh random %s #%d", copy ? "copy" : "fill", it);
+        char what[64]; snprintf(what, sizeof what, "ref random %s #%d", copy ? "copy" : "fill", it);
         check(what);
         done_check(what);
         if (fails > 10) break;
     }
-    printf("random vs simh: %d fills, %d copies\n", nf, nc);
+    printf("random vs ref: %d fills, %d copies\n", nf, nc);
 
     // ---------------- random ops vs the ROM-semantics model ----------------
-    simh_mode = false;
+    ref_mode = false;
     {
         int n[4] = {0, 0, 0, 0};
         for (int it = 0; it < 800; it++) {
@@ -729,8 +729,8 @@ int main(int argc, char **argv) {
         printf("random vs model: %d fills, %d copy/stipple, %d trapezoids, %d vectors\n", n[0], n[1], n[2], n[3]);
     }
 
-    // ---------------- streams (simh agrees with DSTPIX compensated) ----------------
-    simh_mode = true;
+    // ---------------- streams (the reference agrees with DSTPIX compensated) ----------------
+    ref_mode = true;
     t->speed = 0;
     S(STRIDE, 1280 << 16 | 1280);
     W(TBC + 0x0C, 0x10);
@@ -753,10 +753,10 @@ int main(int argc, char **argv) {
             if (!late) for (auto x : d) W(TBC + 0x40, x);
             W(TBC + 0x04, 0x40000000);
             if (late) {
-                // DUT gets MPC before the data, simh after
+                // DUT gets MPC before the data, the reference after
                 bus(true, 0x39302000 + MPC, mpc);
                 for (auto x : d) { bus(true, TBC + 0x40, x); ref_wr(TBC + 0x40, x, 4); }
-                simh_mode = true;
+                ref_mode = true;
                 ref_wr(0x393021E0, dst - (ys * 1280 + xs), 4); ref_wr(0x393021EC, 0, 4);
                 ref_wr(0x39302000 + MPC, 0x001F, 4);
             } else S(MPC, mpc);
@@ -810,13 +810,13 @@ int main(int argc, char **argv) {
         for (uint32_t i = 1; i <= 256; i++) bad += R(TBC + 0x40) != i;
         if (bad) { printf("FAIL rom stream read: %d words wrong\n", bad); fails++; }
         W(TBC + 0x04, 0); W(TBC + 0x0C, 0x10); W(0x39302100, 0xFFFFFFFF); W(TBC + 0x18, 0xFFFFFFFF);
-        ref_reset();                     // simh never saw the read; resync its FIFOs/CSR
+        ref_reset();                     // the reference never saw the read; resync its FIFOs/CSR
         memcpy(ve_buf, mem, CMP);
         W(0x39303174, 0x01010101); W(0x39303170, 0x01010101);
     }
     printf("streams: 41 done\n");
 
-    // ---------------- FIFO packets (simh-compatible ops) ----------------
+    // ---------------- FIFO packets (ops the reference models) ----------------
     {
         W(TBC + 0x0C, 0x10);
         W(TBC + 0x04, 1);                       // FIFO 0 enable
@@ -829,7 +829,7 @@ int main(int argc, char **argv) {
             uint32_t w = 1 + rnd() % 80, h = 1 + rnd() % 40;
             bool cp = it & 1;
             uint32_t dst = rnd() % 0x300000, src = (dst + 0x80000 + rnd() % 0x40000) % 0x300000;
-            pk(0x7B, 0x84884208 | (cp ? 0x40 : 0));   // bit 10 clear: simh zeroes DSTPIX pk(0x74, 0, 1); pk(0x75, 0);
+            pk(0x7B, 0x84884208 | (cp ? 0x40 : 0));   // bit 10 clear: the reference zeroes DSTPIX pk(0x74, 0, 1); pk(0x75, 0);
             pk(0x76, w << 16); pk(0x77, h << 16); pk(0x98, (rnd() & 0xFF) * 0x01010101u);
             pk(0x78, dst); pk(0x79, src); pk(0x9C, cp ? 0x00112003 : 0x20102003);
             pk(0x7F, cp ? 0x23CB : 0x2019);
@@ -848,7 +848,7 @@ int main(int argc, char **argv) {
         ref_drain();
         idle();
         check("fifo ram packets");
-        // the VXT X server's commit (X:BDA60-BDBC0): read put (bytes), fill
+        // the VXT X server's commit: read put (bytes), fill
         // FIFO RAM there, write put; wait for the count to come back; append a
         // TBC reset packet (FIFO clear) and wait for put to read 0
         W(TBC + 0x0C, 0x10);
@@ -871,8 +871,8 @@ int main(int argc, char **argv) {
         if (R(TBC + 0x44) != 0 || R(TBC + 0x48) != 0 || R(TBC + 0x4C) != 0x4000) {
             printf("FAIL sync packet: put %x get %x count %x\n", R(TBC + 0x44), R(TBC + 0x48), R(TBC + 0x4C)); fails++;
         }
-        // board state at X:BDBB4: the X server streams the overlay table at
-        // X:525C (header 0x008123C0, 64 microword pairs, 129 longwords) after
+        // board state at the X server's final wait: it streams its overlay
+        // table (header 0x008123C0, 64 microword pairs, 129 longwords) after
         // an overlay MPC and 0x39200004 <- 0x40000000: 0x200 bytes, wait for the
         // count, then the last longword (00005191) with the TBC reset packet
         bus(true, 0x393021EC, 0x848b4208); bus(true, 0x393023D0, 0); bus(true, 0x393023D4, 0);
@@ -940,7 +940,7 @@ int main(int argc, char **argv) {
     }
 
     // ---------------- throughput (no busy, fixed latency) ----------------
-    simh_mode = false;
+    ref_mode = false;
     static const char *spname[3] = {"20 MHz", "25 MHz", "full"};
     for (int sp = 2; sp >= 0; sp--) {
         t->speed = sp;

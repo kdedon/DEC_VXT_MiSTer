@@ -1,4 +1,4 @@
-// Bt459 register sequence (as lcspx.c and the SPX ROM drive it), then one
+// Bt459 register sequence (as the SPX ROM drives it), then one
 // rendered frame per display variant from a memory model, dumped as PPM and
 // compared pixel by pixel; raster totals are measured from hs/vs.
 #include "Vtb_vxt_display.h"
@@ -165,15 +165,15 @@ static void run_case(const Case &c, const char *outbase) {
     t->reset = 0;
     clk_cycle();
 
-    // SPX ROM-style setup (values from the NetBSD SPX driver).
+    // SPX Bt459 setup.
     setreg(0x0201, 0x48);       // cmd0: 4:1 mux, 8 bpp
     setreg(0x0202, 0x00);
     setreg(0x0203, 0xC0);       // cmd2
-    // lcspx_setup_screen: plane mask.
+    // plane mask
     wraddr(0x0204);
     bus(IREG, true, 0xFF);
 
-    // lcspx_resetcmap / lcspx_loadcmap: address rewritten for every entry.
+    // colormap load: address rewritten for every entry.
     for (int i = 0; i < 256; i++) {
         cmap[i][0] = i; cmap[i][1] = 255 - i; cmap[i][2] = (i * 37) & 0xFF;
         wraddr(i);

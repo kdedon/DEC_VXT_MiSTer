@@ -55,9 +55,10 @@
 //          bit 10).  XEND/YEND inclusive, 4 pixels per longword, byte 0
 //          first; read data ANDed with READ_MASK[7:0].  0x201E waits for
 //          TBC CSR bit 11 (STRR may be written after MPC).
-//   The entries 0x001F to 0x23A2 wait for TBC CSR bit 11 (stream status,
-//   set by a TBC CMD stream command) before moving data: on the VXT, 0x239C and 0x23A2 are X
-//   server overlays, followed by the 0x39200004 start below, which aborts them.
+//   These four entries wait for TBC CSR bit 11 (stream status, set by a
+//   TBC CMD stream command) before moving data: on the VXT, 0x239C and
+//   0x23A2 are X server overlays, followed by the 0x39200004 start below,
+//   which aborts them.
 //   0x2153, 0x23C0, 0x03C0  no-op, no done.
 //   X server rectangles: MPC 0x608F, 0x6010 or 0x639C
 //          is written first (no-op here); the op runs on the size write to
@@ -185,8 +186,8 @@
 //     last op once the engine is idle.
 //   * A stream continues where it stopped when FIFO 0 runs dry or fills.
 //     Stream read stops at the end of the rectangle, puts a final partial
-//     longword (zero-padded) and signals done.  A diag FIFO 0 clear, sync reset or a new MPC write aborts a
-//     stream without done.
+//     longword (zero-padded) and signals done.  A diag FIFO 0 clear, sync
+//     reset or a new MPC write aborts a stream without done.
 //   * FIFO pointers wrap at the FIFO depth.
 //     Put and get read and write as byte offsets.  Writing put (the VXT X
 //     server fills FIFO RAM directly, then writes put) sets the count to

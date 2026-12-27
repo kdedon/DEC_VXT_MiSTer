@@ -3,7 +3,7 @@
 // cursor colours and position) replayed as byte writes on the CPU bus and
 // a frame buffer pattern written through 0x38000000. With the palette as
 // the kernel leaves it (all black) only the cursor shows; after the X
-// server's StoreColors sequence (X:B5AA4) for pixels 1-3 the pattern shows.
+// server's StoreColors sequence for pixels 1-3 the pattern shows.
 `timescale 1ns/1ps
 `default_nettype none
 module tb_spxvid;
@@ -96,7 +96,7 @@ module tb_spxvid;
 	localparam [31:0] BLO = 32'h39B10000, BHI = 32'h39B14000, BRG = 32'h39B18000,
 	                  BPL = 32'h39B1C000;
 	// Bt459 ports, as the kernel's movb/clrb
-	// GetImage of a pixmap (X:BD6DD-BD8D5): read w x h bytes at 0x180000
+	// GetImage of a pixmap: read w x h bytes at 0x180000
 	// into FIFO 1 and drain it in chunks of up to 1 KB as the X server
 	// does: wait for the FIFO 1 count to cover the chunk, copy it from
 	// FIFO 1 RAM at the get offset, write get. dly clocks per longword
@@ -169,7 +169,7 @@ module tb_spxvid;
 	reg [31:0] xt_dl = 32'h01D021D1, ldl = 32'h00002003;
 	integer lgx = 3, xt_x = 0;
 	reg [7:0] tpre [0:4095];
-	// overlay load as X:BD488 does it: the image (uploaded at init) at
+	// overlay load as the X server does it: the image (uploaded at init) at
 	// off-screen pixel a, CMAP_A, CMAP_D = base << 16, MPC 0x23FA (written
 	// through wide-decode 0x324), CMAP_D again
 	task xovl(input [23:0] a, input [9:0] base, input integer nw, input [32*13-1:0] img);
@@ -204,10 +204,10 @@ module tb_spxvid;
 		cp = x * 7 + y * 13 + 1;
 	endfunction
 	// screen copy of a w x h box from (sx, sy) to (dx, dy) as the X server's
-	// CopyArea/CopyWindow hook does it for one box (X:C2534): direction bits
+	// CopyArea/CopyWindow hook does it for one box: direction bits
 	// from the sign of src - dst, start corner in 0x330, end in 0x310,
 	// SRCPIX at the source's start corner.  The box is relative to the
-	// destination's origin {coy, cox} in 0x1208 (X:C264F); SRCPIX is absolute
+	// destination's origin {coy, cox} in 0x1208; SRCPIX is absolute
 	integer cox = 0, coy = 0;
 	task xcopy(input integer sx, input integer sy, input integer dx, input integer dy,
 	           input integer w, input integer h);
@@ -262,7 +262,7 @@ module tb_spxvid;
 					    {cp(x + 3, y), cp(x + 2, y), cp(x + 1, y), cp(x, y)});
 		end
 	endtask
-	// clip list (X:B6AB0): 16-byte entries {x1, y1, x2, y2} (screen, max
+	// clip list: 16-byte entries {x1, y1, x2, y2} (screen, max
 	// exclusive), pitch delta, address delta; x1 = 0x7FFF ends it.  Boxes
 	// for the text, line and fill areas; 7 and 10 redirect to another
 	// surface (non-zero deltas) and are not drawn
@@ -312,9 +312,9 @@ module tb_spxvid;
 			bus(1, 4'hF, 32'h38000000 + a + 16 * NCB + 12, 0);
 		end
 	endtask
-	// flush of a GC with a multi-box clip (Clip List table, X:B8D68):
+	// flush of a GC with a multi-box clip (Clip List table):
 	// r9D high 0x005F, r9E = {real +0x16, real +4 routine}, r9F A040E040,
-	// 0x23CC 0xFC, clip box at no-clip (X:B6A31), then 0x400C
+	// 0x23CC 0xFC, clip box at no-clip, then 0x400C
 	reg kcl = 0, xt_cl = 0;
 	reg [31:0] xt_cla = CLA;
 	reg [15:0] tzm = 16'h2090;
@@ -481,7 +481,7 @@ module tb_spxvid;
 			end
 		end
 	endtask
-	// X server text (X:C30D0 PolyText / X:C338C ImageText): glyph cell
+	// X server text (PolyText / ImageText): glyph cell
 	// 0x2B0 at x, rows 40 .. 59, advances 9 then 5 in two chunks, each
 	// ended by MPC cend (0x03B7 or 0x03C7)
 	// glyph rows from xt_ys (the font's maximum ascent); the ImageText box
@@ -556,7 +556,7 @@ module tb_spxvid;
 		end
 	endtask
 
-	// kernel K:3C473-3C9CF, 1280x1024 (resolution code 0), major 0
+	// kernel SPX init, 1280x1024 (resolution code 0), major 0
 	task k_init;
 		begin
 			bus(1, 4'hF, TBC + 32'h100, 0); bus(1, 4'hF, TBC + 32'h00, 0);
@@ -660,7 +660,7 @@ module tb_spxvid;
 			end
 		end
 	endtask
-	// dash pattern load (X:B8418): offset, chain, mask, length, MPC 0x03AC
+	// dash pattern load: offset, chain, mask, length, MPC 0x03AC
 	task ldash(input integer off, input [31:0] msk, input integer len, input dbl);
 		begin
 			ldsh = 1; ldbl = dbl; lmsk = msk; llen = len;
@@ -748,7 +748,7 @@ module tb_spxvid;
 	function integer fceil(input integer a, input integer b);
 		fceil = (a >= 0) ? (a + b - 1) / b : -((-a) / b);
 	endfunction
-	// edge slope as X:C5DC0 / X:C4D6C: {floor(dx / dy), dx mod dy}, and
+	// edge slope as the X server computes it: {floor(dx / dy), dx mod dy}, and
 	// the weight |r - dy|
 	function [31:0] xslope(input integer dx, input integer dy);
 		integer q, r;
@@ -767,7 +767,7 @@ module tb_spxvid;
 			xwt = (r >= dy) ? r - dy : dy - r;
 		end
 	endfunction
-	// ValidateGC register list and op setup (X:B8128) for one descriptor
+	// ValidateGC register list and op setup for one descriptor
 	task xgc(input [31:0] l70, input [31:0] l74, input [31:0] cmd, input [7:0] fg,
 	         input [7:0] m);
 		begin
@@ -911,7 +911,7 @@ module tb_spxvid;
 			echeck("shaped: lines");
 		end
 	endtask
-	// PolyFillRect (X:C5144) / FillSpans (X:C56F8), descriptor 3: MPC
+	// PolyFillRect / FillSpans, descriptor 3: MPC
 	// 0x6000, 0x7A4 = 0x0004, then 0x330 = {y, x}, 0x324 = {h, w} per box
 	task xsolid(input [7:0] fg, input [7:0] m, input [3:0] alu);
 		begin
@@ -972,7 +972,7 @@ module tb_spxvid;
 			mcheck(what);
 		end
 	endtask
-	// FillPolygon trapezoid (X:C5CF0, descriptor 0xB, after MPC 0x608F):
+	// FillPolygon trapezoid (descriptor 0xB, after MPC 0x608F):
 	// edges from xl / xr at ytop with slopes dx / dy, error term 0
 	task xtrap(input integer xl, input integer dxl, input integer dyl, input integer xr,
 	           input integer dxr, input integer dyr, input integer yt, input integer yb,
@@ -990,7 +990,7 @@ module tb_spxvid;
 				mspan(xl + fceil((k - yt) * dxl, dyl), xr + fceil((k - yt) * dxr, dyr), k, fg, m, alu);
 		end
 	endtask
-	// filled triangle (X:C4B74, descriptor 0xD), points sorted by y; with
+	// filled triangle (descriptor 0xD), points sorted by y; with
 	// tri_ob set, ALU entry 0x2000 + tri_ob, whose overlay (GX tri_gx) is
 	// loaded right before MPC 0x639C with no gap
 	reg [9:0] tri_ob = 0;
@@ -1041,7 +1041,7 @@ module tb_spxvid;
 		end
 	endtask
 	// transparent (0x2012) or opaque (0x2014) stipple 0x6010 rectangle
-	// from plane 7 of the copy pattern at sx, sy, as X:C537C issues it
+	// from plane 7 of the copy pattern at sx, sy, as the X server issues it
 	task xtilec(input integer sx, input integer sy, input integer x, input integer y,
 	            input integer w, input integer h, input stip, input [7:0] fg);
 		integer i, j;
@@ -1077,8 +1077,8 @@ module tb_spxvid;
 			else if (lab == 16'h2014) mdl[(y - MY) * MW + x - MX] = bg;
 		end
 	endtask
-	// op setup (X:B8128) for descriptor 4 or 0xC, then X:B8634: the fill
-	// style's routine in 0x268 and the pattern load (X:B854C, ROM 0x2147)
+	// op setup for descriptor 4 or 0xC, then the fill
+	// style's routine in 0x268 and the pattern load (ROM 0x2147)
 	task xpat(input [15:0] lab, input [31:0] cmd, input [7:0] fg, input [7:0] bg,
 	          input [31:0] src);
 		begin
@@ -1099,7 +1099,7 @@ module tb_spxvid;
 			bus(1, 4'hF, 32'h390013E8, 32'h00000500); bus(1, 4'hF, 32'h390011EC, cmd);
 		end
 	endtask
-	// PolyFillRect (X:C52AC) / FillSpans (X:C58A8) box: pattern at the
+	// PolyFillRect / FillSpans box: pattern at the
 	// box's screen position
 	task pbox(input integer x, input integer y, input integer w, input integer h,
 	          input [15:0] lab, input [7:0] fg, input [7:0] bg);
@@ -1111,7 +1111,7 @@ module tb_spxvid;
 				for (i = x; i < x + w; i = i + 1) if (!kcl || clin(i, j)) ppix(i, j, i, j, lab, fg, bg);
 		end
 	endtask
-	// tiled trapezoid (X:C5F14): as X:C5CF0 plus the phase, 0x268 = x & 15,
+	// tiled trapezoid: as the solid one plus the phase, 0x268 = x & 15,
 	// 0x26C = y & 15, then MPC 0x239F
 	task ptrap(input integer xl, input integer dxl, input integer dyl, input integer xr,
 	           input integer dxr, input integer dyr, input integer yt, input integer yb);
@@ -1162,8 +1162,8 @@ module tb_spxvid;
 		end
 	endtask
 
-	// stippled / tiled PolyText (X:C3688): the string goes as ImageText into
-	// a 1-bit scratch pixmap (plane 5), then X:C6BF0 fills the text box tile
+	// stippled / tiled PolyText: the string goes as ImageText into
+	// a 1-bit scratch pixmap (plane 5), then the X server fills the text box tile
 	// by tile through it: MPC 0x639C, 0x7A4 = 0x239E, per tile SRCPIX, mask
 	// address 0x1270, 0x330, 0x324.  Stipple 2 x 2 checkerboard (plane 6),
 	// tile 3 x 2; text drawable-relative at tx, top ty, 14 x 20
@@ -1203,7 +1203,7 @@ module tb_spxvid;
 			bus(1, 4'hF, 32'h390021F0, 32'h20202020); bus(1, 4'hF, 32'h3900E7B8, 32'h3D000000 | SMK);
 			bus(1, 4'hF, 32'h390023E8, SMP); bus(1, 4'hF, 32'h39002208, 0);
 			bus(1, 4'hF, 32'h390023C0, 0); bus(1, 4'hF, 32'h390023C4, 32'h002003C0);
-			// X:C384A..C38F7: glyphs at x 0, rows 0 .. 19 of the pixmap
+			// glyphs at x 0, rows 0 .. 19 of the pixmap
 			bus(1, 4'hF, 32'h3900126C, 32'h00640064); bus(1, 4'hF, 32'h390021F0, 32'h20202020);
 			bus(1, 4'hF, 32'h390023E8, (32'h20 << 16) | SMP);
 			bus(1, 4'hF, 32'h390023D8, 0); bus(1, 4'hF, 32'h390023D4, 0);
@@ -1212,17 +1212,17 @@ module tb_spxvid;
 			bus(1, 4'hF, 32'h390011FC, 32'h21B0);
 			bus(1, 4'hF, 32'h3900CEB0, 0); bus(1, 4'hF, 32'h3900CE70, 32'h000902B0);
 			bus(1, 4'hF, 32'h3900CEB0, 0); bus(1, 4'hF, 32'h3900CE70, 32'h000502B0);
-			// chunk end as ImageText (X:C39C5..C39EB), end marker, plane mask back
+			// chunk end as ImageText, end marker, plane mask back
 			bus(1, 4'hF, 32'h39000100, 32'hD0C0FFEE); bus(1, 4'hF, 32'h390011F4, 0);
 			bus(1, 4'hF, 32'h39001268, 32'h00000014); bus(1, 4'hF, 32'h3900D7B8, 32'h3D000000 | SMK);
 			bus(1, 4'hF, 32'h390011FC, 32'h03C7); bus(1, 4'hF, 32'h39000100, 32'hFFEE0002);
 			bus(1, 4'hF, 32'h390021F0, 32'hFFFFFFFF);
-			// X:C6BF0: clip = GC clip box and text box
+			// clip = GC clip box and text box
 			x1 = (c0x > ax) ? c0x : ax;  y1 = (c0y > at) ? c0y : at;
 			x2 = (c1x < ax + 14) ? c1x : ax + 14;  y2 = (c1y < at + 20) ? c1y : at + 20;
 			rx2 = x2 - ox;  ry2 = y2 - oy;
 			bus(1, 4'hF, 32'h390013C0, (y1 << 16) | x1); bus(1, 4'hF, 32'h390023C4, (y2 << 16) | x2);
-			// op setup for slot 0x344 (X:B88F8), GC flush (X:B8249)
+			// op setup for slot 0x344, GC flush
 			bus(1, 4'hF, 32'h39001268, 32'h20230011); bus(1, 4'hF, 32'h3900226C, 32'h23CE23AD);
 			bus(1, 4'hF, 32'h39002270, 32'h03C02003);
 			if (cl) begin
@@ -1243,7 +1243,7 @@ module tb_spxvid;
 				bus(1, 4'hF, 32'h390023C0, (c0y << 16) | c0x); bus(1, 4'hF, 32'h390023C4, (c1y << 16) | c1x);
 			end
 			bus(1, 4'hF, 32'h390021EC, 32'h848F46D0);
-			// fill style routine (X:B82B8), MPC, then the strides and mask pitch
+			// fill style routine, MPC, then the strides and mask pitch
 			bus(1, 4'hF, 32'h39002268, {16'h2023, lab}); bus(1, 4'hF, 32'h390021F4, {16'h2023, lab});
 			bus(1, 4'hF, 32'h390011FC, 32'h639C); bus(1, 4'hF, 32'h3900D7A4, cl ? 32'h0050 : 32'h239E);
 			bus(1, 4'hF, 32'h390013C0, (y1 << 16) | x1); bus(1, 4'hF, 32'h390023C4, (y2 << 16) | x2);
@@ -1259,7 +1259,7 @@ module tb_spxvid;
 					bus(1, 4'hF, 32'h3900E324, (nb << 16) | tw);
 				end
 			end
-			// the next call's clip (X:C6D1C) arrives while the last op runs
+			// the next call's clip arrives while the last op runs
 			bus(1, 4'hF, 32'h390013C0, 0); bus(1, 4'hF, 32'h390023C4, 0);
 			for (j = y1; j < y2; j = j + 1)
 				for (i = x1; i < x2; i = i + 1) begin
@@ -1274,13 +1274,13 @@ module tb_spxvid;
 		end
 	endtask
 
-	// large-font glyph (X:C8F0C → X:C6BF0): the glyph's own 1-bit pixmap
+	// large-font glyph: the glyph's own 1-bit pixmap
 	// (plane 5, pitch GMP) is the mask; the 16 x 16 fill pixmap (pitch FTP)
-	// is drawn tile by tile on the grid anchored at the drawable origin
-	// (X:C6DDD..C6E0C).  A 16 x 16 fill pixmap is kept rotated by the
-	// drawable origin (X:B637C), so it is screen-aligned.  The first rectangle of a band starts at the band
-	// row and is taller by the rows above the glyph (X:C6EFF..C6F27), so it
-	// reads fill rows past 16: those hold FGB.
+	// is drawn tile by tile on the grid anchored at the drawable origin.
+	// A 16 x 16 fill pixmap is kept rotated by the drawable origin, so it
+	// is screen-aligned.  The first rectangle of a band starts at the band
+	// row and is taller by the rows above the glyph, so it reads fill rows
+	// past 16: those hold FGB.
 	localparam [31:0] GMK = 32'h001C0000, FTL = 32'h001D0000, GMP = 32'h400, FTP = 32'h40;
 	localparam [7:0] FGB = 8'h80;
 	function gmb(input integer c, input integer r);
@@ -1319,12 +1319,12 @@ module tb_spxvid;
 						wd[8*k +: 8] = {2'b11, (i + k < gw) && gmb(i + k, j), 5'h1F};
 					bus(1, 4'hF, 32'h38000000 + GMK + j * GMP + i, wd);
 				end
-			// clip: GC clip box and glyph box, absolute (X:C6C28..C6D2D)
+			// clip: GC clip box and glyph box, absolute
 			x1 = (c0x > ox + gx) ? c0x : ox + gx;  y1 = (c0y > oy + gy) ? c0y : oy + gy;
 			x2 = (c1x < ox + gx + gw) ? c1x : ox + gx + gw;  y2 = (c1y < oy + gy + gh) ? c1y : oy + gy + gh;
 			rx1 = x1 - ox;  ry1 = y1 - oy;  rx2 = x2 - ox;  ry2 = y2 - oy;
 			bus(1, 4'hF, 32'h390013C0, (y1 << 16) | x1); bus(1, 4'hF, 32'h390023C4, (y2 << 16) | x2);
-			// op setup for slot 0x344 and GC flush (X:C6F4A), as in xstext
+			// op setup for slot 0x344 and GC flush, as in xstext
 			bus(1, 4'hF, 32'h39001268, 32'h20230011); bus(1, 4'hF, 32'h3900226C, 32'h23CE23AD);
 			bus(1, 4'hF, 32'h39002270, {16'h03C0, 12'h200, alu});
 			bus(1, 4'hF, 32'h39002274, 32'h601023AD); bus(1, 4'hF, 32'h39002278, 0);
@@ -1340,7 +1340,7 @@ module tb_spxvid;
 			bus(1, 4'hF, 32'h390013C0, (y1 << 16) | x1); bus(1, 4'hF, 32'h390023C4, (y2 << 16) | x2);
 			bus(1, 4'hF, 32'h390013E8, (FTP << 16) | 32'h500); bus(1, 4'hF, 32'h39002070, 32'hFF000000);
 			bus(1, 4'hF, 32'h39002274, (GMP << 16) | 32'h500);
-			// bands of the drawable's tile grid (X:C6DDD..C709E)
+			// bands of the drawable's tile grid
 			for (band = ffl(ry1, 16) * 16; band < ry2; band = band + 16) begin
 				bend = (ry2 < band + 16) ? ry2 : band + 16;
 				row = band;
@@ -1370,8 +1370,7 @@ module tb_spxvid;
 		end
 	endtask
 
-	// tiled / stippled PolyFillRect with a tile of any size (X:C537C,
-	// descriptor 0): the tile pixmap (pitch tw, rotated by the server, so
+	// tiled / stippled PolyFillRect with a tile of any size (// descriptor 0): the tile pixmap (pitch tw, rotated by the server, so
 	// drawn on the drawable's grid) is copied tile-sized piece by piece
 	// from the grid point left of the rectangle; the clip box (rectangle
 	// and GC clip, absolute) keeps the pieces inside.  Per band of tile
@@ -1427,8 +1426,8 @@ module tb_spxvid;
 		end
 	endtask
 
-	// PutImage upload (X:BD1A8): w x h at DSTPIX dst, pitch 64, data from
-	// pw(); then X:BDA00 copies it into FIFO 0 RAM at put in chunks of
+	// PutImage upload: w x h at DSTPIX dst, pitch 64, data from
+	// pw(); then the X server copies it into FIFO 0 RAM at put in chunks of
 	// min(len & ~63, 1024) bytes, writing put after each.  The copy is a
 	// MOVC3 from a source at page offset soff: a longword whose source
 	// crosses a page goes as four byte writes.
@@ -1504,16 +1503,16 @@ module tb_spxvid;
 		for (j = 0; j < 8; j = j + 1)
 			for (i = 0; i < 16; i = i + 1) bus(1, 4'hF, 32'h38000000 + j*W + 4*i, 32'h01010101);
 		for (i = 0; i < 16; i = i + 1) bus(1, 4'hF, 32'h38000000 + 20*W + 4*i, 32'h02020202);
-		// cursor RAM (K:3BF3A): top 16 rows, left 16 pixels code 3
+		// cursor RAM: top 16 rows, left 16 pixels code 3
 		bt_a(12'h400);
 		for (i = 0; i < 1024; i = i + 1) bt_r((i[3:0] < 4 && i < 256) ? 8'hFF : 8'h00);
-		// video on (K:3C24C), cursor on (K:3C1B1)
+		// video on, cursor on
 		bt_a(12'h300); bt_r(8'hC0); bt_a(12'h201); bt_r(8'h40);
 		bt_a(12'h300); bt_r(8'hC0);
-		// cursor colours (K:3C3C8): 1 = background, 2 = 0, 3 = foreground
+		// cursor colours: 1 = background, 2 = 0, 3 = foreground
 		bt_a(12'h181); bt_r(8'h20); bt_r(8'h40); bt_r(8'h60);
 		bt_r(8'h00); bt_r(8'h00); bt_r(8'h00); bt_r(8'hF0); bt_r(8'h0F); bt_r(8'h80);
-		// cursor position (K:3C06B): x 360 + 300, y 37 + 100
+		// cursor position: x 360 + 300, y 37 + 100
 		bt_a(12'h301); bt_r(8'h94); bt_r(8'h02); bt_r(8'h89); bt_r(8'h00);
 		// before any palette load: only the cursor is lit
 		capture;
@@ -1524,7 +1523,7 @@ module tb_spxvid;
 		if (lit != 256) begin $display("FAIL want 256 (the cursor)"); fails = fails + 1; end
 		chk(300, 100, 24'hF00F80, "cursor");
 		chk(0, 0, 24'h000000, "pixel 1, black palette");
-		// X server StoreColors (X:B5AA4): per entry, 0x39000238 <- R,G,B,
+		// X server StoreColors: per entry, 0x39000238 <- R,G,B,
 		// flags; 0x39000234 <- 0x3F000000 + W*H + 0x20 + 0x30*pixel; MPC <-
 		// 0x239C (label 0x77). Then the load sequence (label 0xA0 = 0x21E2).
 		xstore(1, 16'h1100, 16'h2200, 16'h3300, 8'h7);
@@ -1707,7 +1706,7 @@ module tb_spxvid;
 		bus(1, 4'hF, 32'h390011FC, 32'h000021B0);
 		bus(1, 4'hF, 32'h3900CEB0, 32'h00000000);
 		bus(1, 4'hF, 32'h3900CE70, 32'h000902B0);
-		// a mid-string break (X:C335D) resets DSTPIX before the rest
+		// a mid-string break resets DSTPIX before the rest
 		bus(1, 4'hF, 32'h39000100, 32'hD0C0FFEE);
 		bus(1, 4'hF, 32'h390011F4, 32'h00000000);
 		bus(1, 4'hF, 32'h3900D7B8, 32'h3F000000);
@@ -1762,7 +1761,7 @@ module tb_spxvid;
 		xtchk(600, 0, "PolyText over a pattern");
 		xtext(640, 16'h03C7);
 		xtchk(640, 1, "ImageText over a pattern");
-		// glyphs taller than the font box (X:C35A3): the row above the
+		// glyphs taller than the font box: the row above the
 		// box keeps what is under it, as a title bar's highlight does
 		ppaint(596, 36, 664, 64);
 		xt_ys = 38;
@@ -1771,7 +1770,7 @@ module tb_spxvid;
 		xtext(640, 16'h03B7);
 		xtchk(640, 0, "PolyText, tall glyphs");
 		xt_ys = 40;
-		// PolyText GXxor: label 0xE7 + 6 is overlay record 67 (X:B7FB8)
+		// PolyText GXxor: label 0xE7 + 6 is overlay record 67
 		ppaint(676, 36, 712, 64);
 		xovl(24'h143524, 10'h3E3, 7, {32'd0, 32'd0, 32'hDB0570C6, 32'h0002CBED, 32'h01502143,
 		     32'h00018140, 32'h0BA527C1, 32'h00008940, 32'h00076010});
@@ -1779,7 +1778,7 @@ module tb_spxvid;
 		xtext(680, 16'h03B7);
 		xtchk(680, 0, "PolyText GXxor (overlay)");
 		xt_dl = 32'h01D021D1;  xt_x = 0;
-		// GXxor fill (r9C low 0x2006 from X:B8800) over a pattern
+		// GXxor fill (r9C low 0x2006) over a pattern
 		ppaint(96, 330, 176, 346);
 		bus(1, 4'hF, 32'h39002270, 32'h00272006);
 		bus(1, 4'hF, 32'h390011EC, 32'h848F4628);
@@ -1841,7 +1840,7 @@ module tb_spxvid;
 		tcopy(101, 300, 103, 302, 61, 13, "right 2, down 2");
 		tcopy(103, 302, 101, 300, 61, 13, "left 2, up 2");
 `include "replay_lines.vh"
-		// GXxor lines: label 0x107 + 6 is overlay record 38 (X:B8844),
+		// GXxor lines: label 0x107 + 6 is overlay record 38,
 		// loaded at control store 0x3DB; PolySegment, crossing segments
 		xovl(24'h143404, 10'h3DB, 5, {32'd0, 32'd0, 32'd0, 32'd0, 32'hD16E00C6, 32'h0001C3ED,
 		     32'h0B307005, 32'h00008940, 32'h00056010});
@@ -1865,7 +1864,7 @@ module tb_spxvid;
 		lw(32'h3900D330, 5, 5);    lw(32'h3900E310, 60, 120);  lref(5, 5, 120, 60, 0);
 		lchk("overlay entry cleared");
 		ldl = 32'h00002003;  lgx = 3;
-		// patterned-line overlays (label 0xD7 + alu, X:B7F58) at control
+		// patterned-line overlays (label 0xD7 + alu) at control
 		// store 0: records 48 (alu 2, operand 4) and 50 (alu 4, operand 2)
 		xovl(24'h143404, 10'h000, 13, {32'h56480001, 32'h0005C965, 32'hDB85F144, 32'h00048BED,
 		     32'h0B307005, 32'h00038940, 32'h07CA0004, 32'h00028BDF, 32'h79459010, 32'h0001896F,
@@ -1890,7 +1889,7 @@ module tb_spxvid;
 		xovl(24'h143404, 10'h000, 3, {32'h00006010, 32'h000B001F, 32'h00036010});
 		ldl = 32'h00002003;  lgx = 3;
 		// GXxor pattern fill (0x639C / 0x03B2, weave tile at 0x1805D0):
-		// label 0xC7 + 6 is overlay record 24 (X:B7EFC); 90 x 37 at 1000, 100
+		// label 0xC7 + 6 is overlay record 24; 90 x 37 at 1000, 100
 		ppaint(1000, 100, 1096, 140);
 		for (j = 0; j < 16; j = j + 1)
 			for (i = 0; i < 16; i = i + 4) begin
@@ -1966,10 +1965,10 @@ module tb_spxvid;
 		xtri(840, 700, 830, 712, 870, 730, 8'h21);
 		tri_ob = 0;  tri_gx = 3;
 		mcheck("triangles, overlay GX at once");
-		// the same ops clipped to the GC clip box (X:B6907 / X:B6927), in
-		// the frame 0x330 + 0x2208 for rectangles (X:C5144 writes the
+		// the same ops clipped to the GC clip box, in
+		// the frame 0x330 + 0x2208 for rectangles (PolyFillRect writes the
 		// request's boxes) and absolute for trapezoids and triangles
-		// (X:C5DAC, X:C4BE9 add the origin themselves)
+		// (their routines add the origin themselves)
 		kc0x = 700; kc0y = 650; kc1x = 780; kc1y = 700;
 		xsolid(8'h11, 8'hFF, 4'd3);
 		xbox(690, 645, 40, 20, 8'h11, 8'hFF, 4'd3);
@@ -2017,7 +2016,7 @@ module tb_spxvid;
 		bus(1, 4'hF, 32'h390011FC, 32'h639C); bus(1, 4'hF, 32'h3900D7A4, 32'h03B2);
 		pbox(801, 679, 30, 15, 16'h2014, 8'h31, 8'h42);
 		mcheck("stipples (2012, 2014)");
-		// window background (X:C6424): boxes in screen coordinates, the
+		// window background: boxes in screen coordinates, the
 		// pattern at the window's origin (704, 709) via 0x268 / 0x26C, each
 		// box ended by page E 0x310 = {y2, x2}
 		bus(1, 4'hF, 32'h3900D7C0, 32'h3F000000 | PAT);
@@ -2043,13 +2042,13 @@ module tb_spxvid;
 					ppix(i, j, i - 704, j - 709, 16'h0011, 0, 0);
 		end
 		mcheck("window background tile");
-		// tiled FillPolygon (X:C5F14, descriptor 0xC: 0x639C, 0x239F)
+		// tiled FillPolygon (descriptor 0xC: 0x639C, 0x239F)
 		xpat(16'h0011, 32'h848B8620, 8'h00, 8'h01, 32'h3F000000 | PAT);
 		bus(1, 4'hF, 32'h390011FC, 32'h639C); bus(1, 4'hF, 32'h3900D7A4, 32'h239F);
 		ptrap(850, -7, 20, 880, 12, 20, 650, 670);
 		ptrap(861, 9, 13, 890, -4, 17, 676, 699);
 		mcheck("tiled traps (0x239F)");
-		// GXxor fill with a 32 x 32 tile (X:C537C, descriptor 0: 0x6010
+		// GXxor fill with a 32 x 32 tile (descriptor 0: 0x6010
 		// copies of the tile from SRCPIX, 0x2000 + alu): a 64 x 32 box at
 		// (768, 704), tile-aligned
 		for (i = 0; i < 1024; i = i + 4)
@@ -2077,7 +2076,7 @@ module tb_spxvid;
 				mdl[(j - MY) * MW + i - MX] = mdl[(j - MY) * MW + i - MX] ^ tl(i % 32, j % 32);
 		mcheck("xor tile (6010, 32x32)");
 		// a window at (600, 400): requests relative to it, 0x2208 = its
-		// origin (X:B68E8), clip = the window (X:B6907 / X:B6927)
+		// origin, clip = the window
 		kox = 600; koy = 400; kc0x = 600; kc0y = 400; kc1x = 920; kc1y = 768;
 		xsolid(8'h51, 8'hFF, 4'd3);
 		xbox(90, 245, 50, 20, 8'h51, 8'hFF, 4'd3);
@@ -2163,9 +2162,9 @@ module tb_spxvid;
 		xsolid(8'h66, 8'hFF, 4'd3);
 		xbox(770, 645, 100, 60, 8'h66, 8'hFF, 4'd3);
 		mcheck("after clip list: one box");
-		// ConfigureWindow move by (+12, +8) and back: CopyWindow (X:C72EC)
-		// hands X:C2534 absolute boxes and source points with the boxes'
-		// owner as both descriptors (X:C73B7), origin 0 on screen.  The
+		// ConfigureWindow move by (+12, +8) and back: CopyWindow
+		// hands the copy hook absolute boxes and source points with the boxes'
+		// owner as both descriptors, origin 0 on screen.  The
 		// uncovered strip gets the background, then the window below
 		// redraws through its clip list
 		xsolid(8'h71, 8'hFF, 4'd3);
@@ -2196,7 +2195,7 @@ module tb_spxvid;
 				if (mdl[(j - MY) * MW + i - MX] != cp(i, j)) nbad = nbad + 1;
 		$display("window move: %0d pixels differ from the original", nbad);
 		if (nbad != 0) fails = fails + 1;
-		// window background and border (X:C61C0): 0x608F boxes started by
+		// window background and border: 0x608F boxes started by
 		// the corner pair 0x330 / 0xE310
 		xgc(32'h00272003, 32'h60102090, 32'h848B4620, 8'h74, 8'hFF);
 		bus(1, 4'hF, 32'h390021FC, 32'h608F); bus(1, 4'hF, 32'h3900E7A4, 32'h2090);
@@ -2207,7 +2206,7 @@ module tb_spxvid;
 		for (j = 650; j < 750; j = j + 1) mspan(690, 900, j, 8'h74, 8'hFF, 4'd3);
 		for (j = 700; j < 706; j = j + 1) mspan(760, 766, j, 8'h74, 8'hFF, 4'd3);
 		mcheck("window background, corner start");
-		// stippled and tiled PolyText (X:C3688 / X:C6BF0)
+		// stippled and tiled PolyText
 		mload;
 		xstext(16'h2012, 8'h5A, 8'h00, 700, 650, 13, 10, MX, MY, MX + MW, MY + MH, 0);
 		mcheck("stippled text (2012)");
@@ -2218,8 +2217,8 @@ module tb_spxvid;
 		cload(CLA);
 		xstext(16'h2012, 8'h6B, 8'h00, 760, 680, 10, 10, 0, 0, W, H, 1);
 		mcheck("stippled text, clip list");
-		// large-font glyphs (X:C6BF0 per glyph), ts-origin not 0, and a
-		// 14-row text box as X:C3688 sends it
+		// large-font glyphs, ts-origin not 0, and a 14-row text box as
+		// stippled PolyText sends it
 		mload;
 		xgtext(16'h2012, 4'd3, 8'h5A, 8'h00, 691, 645, 23, 7, 25, 46, 5, 3, MX, MY, MX + MW, MY + MH);
 		mcheck("large glyph stippled");
@@ -2229,11 +2228,11 @@ module tb_spxvid;
 		mcheck("large glyph opaque, clip");
 		xgtext(16'h2012, 4'd3, 8'h6B, 8'h00, 750, 700, 33, 13, 70, 14, 0, 0, MX, MY, MX + MW, MY + MH);
 		mcheck("stippled text box 16x16");
-		// the kernel's default cursor (K:3F804 mask, K:3F824 source,
-		// 16 x 16, LSB first), converted as K:3BE52 does (plane 0 = mask,
-		// plane 1 = source, pixel 0 in D7:D6), loaded as K:3BF3A, colours
-		// as K:3C3C8 for X's black-on-white cursor, on (K:3C1B1) and at
-		// pointer 640, 512 (K:3C06B: 360 + x, 37 + y)
+		// the kernel's default cursor (mask, then source, 16 x 16, LSB
+		// first), converted as the kernel does (plane 0 = mask, plane 1 =
+		// source, pixel 0 in D7:D6), loaded, coloured for X's
+		// black-on-white cursor, on and at pointer 640, 512 (360 + x,
+		// 37 + y)
 		bt_a(12'h400);
 		for (i = 0; i < 1024; i = i + 1) begin
 			// RAM byte i: row i / 16, pixels 4 * (i % 16) ..
@@ -2331,7 +2330,7 @@ module tb_spxvid;
 		dcheck("deltas: PolyText");
 		dsel = 0;
 		kox = 0; koy = 0;
-		// tiles and stipples of any size (X:C537C), pieces clipped
+		// tiles and stipples of any size, pieces clipped
 		mload;
 		kc0x = MX + 3; kc0y = MY + 2; kc1x = MX + MW - 5; kc1y = MY + MH - 4;
 		xtt(16'h0011, 7, 5, 8'h00, 8'h00, 683, 641, 5, 5, 70, 45);
@@ -2346,7 +2345,7 @@ module tb_spxvid;
 		kc0x = 0; kc0y = 0; kc1x = W; kc1y = H;
 		mcheck("tiles any size (6010)");
 		// lines of descriptor 7 (other pitch, or a clip list): record 4
-		// binds 6000 / 2001 plus its load address 0x39C (X:BE824)
+		// binds 6000 / 2001 plus its load address 0x39C
 		lclear;
 		lgc(32'h848F0420, 8'h2B, 8'h04, 600, 400, 600, 400, 728, 480, 16'h639C, 16'h239D);
 		lw(32'h3900D300, 3, 4);    lw(32'h3900D308, 50, 90);   lref(4, 3, 90, 50, 1);
@@ -2358,7 +2357,7 @@ module tb_spxvid;
 		lgc(32'h848F0420, 8'h0F, 8'h04, 600, 400, 0, 0, W, H, 16'h0000, 16'h0000);
 		cload(CLA);
 		kcl = 1;
-		// slot 7 keeps 0x005F in 0x2270 high (X:B91FA), r9D = 0
+		// slot 7 keeps 0x005F in 0x2270 high, r9D = 0
 		cflush(16'h0000, 32'h6010239D, CLA);
 		bus(1, 4'hF, 32'h39002274, 0); bus(1, 4'hF, 32'h39002270, 32'h005F2003);
 		bus(1, 4'hF, 32'h390011FC, 32'h639C); bus(1, 4'hF, 32'h3900D7A4, 32'h0050);

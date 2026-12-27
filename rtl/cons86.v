@@ -73,9 +73,8 @@
  * only while <7> is set, and VMS's port driver, finding it clear, leaves
  * the mask for its transmit interrupt routine to write at the next
  * interrupt, which then has to come (VMS stops the console line with a mask
- * of 0 and starts it again with a new one at the next output; the
- * reference simulator works the same way). A byte written for ID F goes
- * nowhere and changes nothing. Processor initialization
+ * of 0 and starts it again with a new one at the next output). A byte
+ * written for ID F goes nowhere and changes nothing. Processor initialization
  * clears the interrupt enables and RXCS and leaves the console terminal
  * enabled, as the console program has it for the programs that, like VMB,
  * write TXDB without setting the mask.
@@ -98,8 +97,7 @@
 
 module cons86 #(
 	/* answer to the logical console's microcode version request: the 8600
-	   console reported the version of the microcode files it had loaded;
-	   this is the reference simulator's */
+	   console reported the version of the microcode files it had loaded */
 	parameter [15:0] UCODE_VER = 16'h0001
 ) (
 	input		clk,

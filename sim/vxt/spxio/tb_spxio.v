@@ -1,6 +1,6 @@
-// tb_spxio.v - the VXT X server's overlay stream (X:BD2E3-BD3D1, X:BDA00)
+// tb_spxio.v - the VXT X server's overlay stream
 // through vxt_io's CPU bus: vxt_spx, the engine, FIFO 0. Ends with put =
-// get = 0, as the X server's wait at X:BDBB4 needs.
+// get = 0, as the X server's final wait needs.
 `timescale 1ns/1ps
 `default_nettype none
 module tb_spxio;
@@ -59,12 +59,12 @@ module tb_spxio;
 	integer cyc = 0, t0;
 	always @(posedge clk) cyc <= cyc + 1;
 	reg [31:0] p, put, get, cnt;
-	function [31:0] tw(input integer k);      // overlay table at X:525C, 129 longwords
+	function [31:0] tw(input integer k);      // X server overlay table, 129 longwords
 		tw = k == 0 ? 32'h008123C0 : k == 128 ? 32'h00005191 :
 		     (k & 1) ? 32'h03C00000 + ((k >> 1) << 16) : 32'h80808080;
 	endfunction
-	// X:BD359-BD3A3: COMMAND, masks, XS..YEND (516 x 1 at 8 bits = 129
-	// longwords), overlay MPC, then 0x39200004 (VA 80066218+204, next page)
+	// as the X server: COMMAND, masks, XS..YEND (516 x 1 at 8 bits = 129
+	// longwords), overlay MPC, then 0x39200004
 	task start(input [31:0] mpc, input [31:0] xend);
 		begin
 			bus(1, 32'h390021EC, 32'h848B4208); bus(1, 32'h390001BC, 32'hA010E010);
@@ -75,7 +75,7 @@ module tb_spxio;
 			bus(1, 32'h391001FC, mpc); bus(1, 32'h39200004, 32'h40000000);
 		end
 	endtask
-	// X:BDB94-BDBC0: wait for CSR<11> clear, then get != 0 or put == 0
+	// wait for CSR<11> clear, then get != 0 or put == 0
 	task finish(input [8*16-1:0] name);
 		begin
 			for (i = 0; i < 1000; i = i + 1) begin
@@ -99,7 +99,7 @@ module tb_spxio;
 		bus(1, TBC + 32'h0C, 32'h1F); bus(1, TBC + 32'h0C, 32'h0);
 		bus(1, TBC + 32'h04, 32'h00010421);
 
-		// case 1, as X:BDA60-BDB8A: 0x200 bytes, wait for the count, then the
+		// case 1, as the X server's commit: 0x200 bytes, wait for the count, then the
 		// last longword and the TBC reset packet in one put write
 		start(32'h391, 32'h02030000);
 		bus(0, TBC + 32'h44, 0); p = q;
@@ -108,8 +108,8 @@ module tb_spxio;
 		bus(0, TBC + 32'h4C, 0);
 		for (i = 0; i < 1000 && q != 32'h4000; i = i + 1) bus(0, TBC + 32'h4C, 0);
 		if (q != 32'h4000) begin $display("FAIL count after chunk %x", q); fails = fails + 1; end
-		// X:BDB26: TBC 0x0C <- 3 (clear FIFOs 0 and 1), X:BDB2A: wait for
-		// get != 0 or put == 0; X:BDB46-BDB88: tail at put, put += 12
+		// TBC 0x0C <- 3 (clear FIFOs 0 and 1), wait for get != 0 or
+		// put == 0, then the tail at put, put += 12
 		bus(1, TBC + 32'h0C, 32'h3);
 		for (i = 0; i < 1000; i = i + 1) begin
 			bus(0, TBC + 32'h48, 0); get = q; bus(0, TBC + 32'h44, 0); put = q;
@@ -146,7 +146,7 @@ module tb_spxio;
 		finish("word by word");
 
 		// case 3, the board's R6 = 551C stream: MPC 0x239C (an X server
-		// overlay; simh's VMS stream entry), 100 x 1 at 8 bpp = 25 longwords:
+		// overlay and a stream entry), 100 x 1 at 8 bpp = 25 longwords:
 		// a 0x40-byte chunk, the FIFO clear, then 9 words and the reset packet
 		start(32'h239C, 32'h00630000);
 		bus(0, TBC + 32'h44, 0); p = q;

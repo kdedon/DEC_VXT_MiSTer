@@ -2756,7 +2756,7 @@ locc_1:
 # as it was and the restart does the whole insertion once: a restart after
 # a partial insertion could find a different predecessor (INSQUE E,@4(H),
 # at the tail, would take E for its own predecessor). The first write, to
-# the entry, needs no check. As the reference simulator.
+# the entry, needs no check.
 insque:
 	plus arg2 0	cpuaddr rmem long wint	# s = *pred, write check pred
 	plus rmemdat 0	arg4			# s, the successor
@@ -2797,10 +2797,9 @@ remque:
 	# Nothing is written before every place to write is known to be
 	# writable (SRM: the instruction is restartable): a fault (the
 	# successor's page not valid, say) comes before the queue changes,
-	# with write intent as the reference simulator's. Otherwise the
-	# restart reads the new *pred and removes the entry after the right
-	# one (VMS 7.3's STARTUP hung on this). So is addr in memory (the
-	# second write operand, argp1), as in the reference simulator.
+	# with write intent. Otherwise the restart reads the new *pred and
+	# removes the entry after the right one (VMS 7.3's STARTUP hung on
+	# this). So is addr in memory (the second write operand, argp1).
 	plus arg3 4	cpuaddr rmem long wint	# write check succ+4
 	plus arg4 0	cpuaddr rmem long wint	# write check pred
 	and savpsw 20	nzcond goto remque_w	# addr is a register
@@ -3053,10 +3052,10 @@ priv_flt:
 # address in PCBB). Writing P0BR..P1LR flushes the process half of the TB.
 # Then from the interrupt stack to the process's kernel stack, where the PC
 # and PSL of the PCB are pushed for the REI that must follow. The SRM leaves
-# LDPCTX on the kernel stack UNDEFINED; NetBSD returns from a soft interrupt
-# that way (softint_process), and there the old kernel stack is just left:
-# SP goes into ISP only from the interrupt stack (as the reference simulator
-# does), or the next interrupt would run on the soft interrupt's stack.
+# LDPCTX on the kernel stack UNDEFINED; an OS may return from a soft
+# interrupt that way, leaving the old kernel stack: SP goes into ISP only
+# from the interrupt stack, or the next interrupt would run on the soft
+# interrupt's stack.
 ldpctx:
 	and savpsw 1000	nzcond goto priv_flt
 	and 10 10	crn

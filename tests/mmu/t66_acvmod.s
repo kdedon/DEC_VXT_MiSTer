@@ -3,10 +3,10 @@
 ; operand's access, with "intended access: write" in the parameter, the
 ; operand's address and the PC of the ADDL2 (SRM 4.9, 4.8: a modify operand
 ; is checked for write access when it is read). Also INCL, BISL2 and ADDL3
-; with a destination on the page. Then from user mode, the loop with which
-; NetBSD's ld.elf_so relocates a shared library (ADDL3 R2,(R0),R1; ADDL2
-; R2,(R1); ADDL2 #12,R0; CMPL R0,R3; BLSSU) on a UR page, as a page that is
-; still copy-on-write is mapped.
+; with a destination on the page. Then from user mode, a shared library
+; relocation loop (ADDL3 R2,(R0),R1; ADDL2 R2,(R1); ADDL2 #12,R0;
+; CMPL R0,R3; BLSSU) on a UR page, as a page that is still copy-on-write
+; is mapped.
 ;@ dump=18000:40 dump=8A00:4 dump=8C00:2 dump=8E00:4
 	.include "mmsetup.inc"
 test:

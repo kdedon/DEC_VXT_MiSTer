@@ -14,16 +14,16 @@ Tags: [DOC] manual, [IMG] read from the image, [G] guess.
 
 | Item | Needed? | Details |
 |---|---|---|
-| IP address | Optional, times out | BOOTP and RARP from the kernel, K:76AE (start) and K:82A8 (retry timer). Retry intervals 1, 2, 4, 8 s; after the 4th timeout (about 15 s) it gives up with a failure flag [IMG]. The message box then says "Unable to determine terminal IP address." (P:73C4B) [IMG]. A RARP reply (op 4) sets the address from the target protocol field and the server from the sender field (K:7C8C) [IMG]. "Determine IP Address" reads address, mask and name server from BOOTP; "User Specified" uses the NVR value [DOC user guide 4.5]. |
-| Resource files | Optional | Default resource list "Terminal,//tftp//vxt#e.xrm,Key #e,Key #i,Key #d,Terminal" (P:302676), composite file //tftp//vxtterminals.xrm (P:302A82). `//tftp//` = boot host, `#e` = Ethernet address (manual example 08002b28a744), `#i` = IP address. The config-manager manual (sec. 2.8) gives the same order with the path vxt/config/. Settings in these files override the NVR native resource file. Missing files are skipped [DOC]. |
-| Native resource file | Local | Host-based terminals keep it in NVR, reached through a local LAD device: VXT_G_[LOCAL].XRM, VXT_T_<mac>_<name>.XRM (K:2ED01-2ED5E) [IMG]. No network. |
-| Fonts | Optional | "Each VXT image provides 23 local fonts" [DOC overview 1.4.1]. The payload holds DEC Terminal 14 (normal, narrow, bold), Bitstream Terminal 18/25, Adobe Helvetica Bold 17 and Courier 17 [IMG], enough for DECterm and mwm. Extra fonts come from a font path set in Customize Font Path: TFTP or NFS (PCF + fonts.dir), LAT service class 4, LASTport (InfoServer font sets) or a font server [DOC]. There is no built-in TFTP font path; "Cannot set TFTP font path until INET is enabled" (P:73293). |
+| IP address | Optional, times out | BOOTP and RARP from the kernel. Retry intervals 1, 2, 4, 8 s; after the 4th timeout (about 15 s) it gives up with a failure flag [IMG]. The message box then says "Unable to determine terminal IP address." [IMG]. A RARP reply (op 4) sets the address from the target protocol field and the server from the sender field [IMG]. "Determine IP Address" reads address, mask and name server from BOOTP; "User Specified" uses the NVR value [DOC user guide 4.5]. |
+| Resource files | Optional | Default resource list "Terminal,//tftp//vxt#e.xrm,Key #e,Key #i,Key #d,Terminal", composite file //tftp//vxtterminals.xrm. `//tftp//` = boot host, `#e` = Ethernet address (manual example 08002b28a744), `#i` = IP address. The config-manager manual (sec. 2.8) gives the same order with the path vxt/config/. Settings in these files override the NVR native resource file. Missing files are skipped [DOC]. |
+| Native resource file | Local | Host-based terminals keep it in NVR, reached through a local LAD device: VXT_G_[LOCAL].XRM, VXT_T_<mac>_<name>.XRM [IMG]. No network. |
+| Fonts | Optional | "Each VXT image provides 23 local fonts" [DOC overview 1.4.1]. The payload holds DEC Terminal 14 (normal, narrow, bold), Bitstream Terminal 18/25, Adobe Helvetica Bold 17 and Courier 17 [IMG], enough for DECterm and mwm. Extra fonts come from a font path set in Customize Font Path: TFTP or NFS (PCF + fonts.dir), LAT service class 4, LASTport (InfoServer font sets) or a font server [DOC]. There is no built-in TFTP font path; "Cannot set TFTP font path until INET is enabled". |
 | Time | Not needed | No time client found. The MOP Parameter Load already carries the date and time (vxtboot.py sends it). |
-| LASTport (0x8041) | Not for host-based | Used for InfoServer services: system image and VXT$PAGEFILE_ (K:666BE, K:6670D), server-based resource files, font sets. Served by scripts/infoserver/infoserver.py (LASTport/Disk V3.1, checked against InfoServer 150 captures). |
+| LASTport (0x8041) | Not for host-based | Used for InfoServer services: system image and VXT$PAGEFILE_, server-based resource files, font sets. Served by scripts/infoserver/infoserver.py (LASTport/Disk V3.1, checked against InfoServer 150 captures). |
 | MOP remote console (0x6002) | Not needed | System ID / console traffic, as on any DEC node. |
 | LAT, DECnet | Not needed | Only for sessions the user starts. |
 
-The LEDs cycling 01 to 80 come from a 100-tick timer (K:18AC, 506EE), a
+The LEDs cycling 01 to 80 come from a 100-tick timer, a
 heartbeat, not a wait indicator. Without BOOTP or RARP replies, the
 image retries for about 15 s, then starts the X server, window manager
 and Terminal Manager with the local fonts and NVR settings.

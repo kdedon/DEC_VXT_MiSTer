@@ -1,4 +1,4 @@
-# LASTport frames between a LAST client and an InfoServer 150 (simh, InfoServer
+# LASTport frames between a LAST client and an InfoServer 150 (InfoServer
 # software, VXT V2.1 kit installed).  Per line: C (client) or S (server),
 # M (multicast destination) or U, MESSAGE_LEN, message hex from the circuit
 # header.  Segments carrying disk or test data are cut after the LAD header

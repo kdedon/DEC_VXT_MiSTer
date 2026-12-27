@@ -2,7 +2,7 @@
 // off), then the VXT kernel's (V2.1 cursor load and move, VXT branch) at
 // several positions, for monitor IDs 3 (1024x768), 1 (1280x1024, also with
 // the NVR centring), 7 (1024x864) and 5 (1024x867), each with configuration <3> = 0 and 1
-// and the kernel's cursor bias for that case (K:3AC20); each frame is
+// and the kernel's cursor bias for that case; each frame is
 // rendered from a 1 bpp memory model and compared pixel by pixel with the
 // DC503 rule (video & ~B) ^ A.
 #include "Vtb_vxt_mfbcur.h"
@@ -44,7 +44,7 @@ static const struct Cfg {
 };
 static int W, H;
 
-// kernel default cursor (K:3F804): 16 rows of mask, then 16 rows of image
+// kernel default cursor: 16 rows of mask, then 16 rows of image
 static const uint16_t kcur[32] = {
     0x0007, 0x001F, 0x007F, 0x01FE, 0x07FE, 0x1FFC, 0x7FFC, 0xFFF8,
     0x3FF8, 0x1FF0, 0x1FF0, 0x3FE0, 0x7FE0, 0xF9C0, 0xF0C0, 0x6080,
@@ -170,7 +170,7 @@ static void run_cfg(const char *base, const Cfg &c) {
     for (int i = 0; i < 20; i++) clk_cycle();
     printf("%s (%dx%d, bias %d,%d)\n", c.name, W, H, c.bx, c.by);
 
-    // ROM (R:1F7BC ff.): command 9000, 32 words AAAA, command 8000, X/Y
+    // ROM: command 9000, 32 words AAAA, command 8000, X/Y
     wr(0x080, 0x9000);
     for (int i = 0; i < 32; i++) wr(0x0BC, 0xAAAA);
     wr(0x080, 0x8000);
@@ -179,8 +179,8 @@ static void run_cfg(const char *base, const Cfg &c) {
     int bad = check_frame(false, 0, 0, kcur);
     CHECK(bad == 0, "%s ROM sequence: %d pixels differ (cursor must be off)", c.name, bad);
 
-    // kernel (K:3B084): command C505+1000, 16 words mask, 16 words
-    // mask & image, command C505; then K:3B0F4: X, Y plus the bias
+    // kernel: command C505+1000, 16 words mask, 16 words
+    // mask & image, command C505; then X, Y plus the bias
     uint16_t img[32];
     for (int i = 0; i < 16; i++) { img[i] = kcur[i]; img[16 + i] = kcur[i] & kcur[16 + i]; }
     wr(0x080, 0xD505, 0x3);

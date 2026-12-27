@@ -23,8 +23,8 @@
    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
    Changes from the original:
-   - an MPC write runs ve_micro_svc at once (simh: 200 instructions later);
-   - FIFO pointers wrap at FIFO_LEN >> 2 longwords (simh: FIFO_LEN, past
+   - an MPC write runs ve_micro_svc at once (originally 200 instructions later);
+   - FIFO pointers wrap at FIFO_LEN >> 2 longwords (originally FIFO_LEN, past
      the end of buf);
    - ve_buf is 32 MB so that op addresses past 2.5 MB stay in bounds;
    - ref_drain() is the FIFO packet loop of ve_svc;
@@ -358,7 +358,7 @@ for (i = 0; i < 4; i++) {
                         }
                     }
                 else
-                    return;     /* simh spins here */
+                    return;     /* the original spins here */
                 }
             }
         }

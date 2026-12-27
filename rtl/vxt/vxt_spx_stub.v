@@ -16,7 +16,7 @@
 //     (fb_addr in 8-byte words), served in order.
 //
 // The stub stores what is written (512 longwords: 256 scanproc registers
-// aliased as simh decodes them, 256 TBC registers) and reads it back,
+// aliased by addr[9:2], 256 TBC registers) and reads it back,
 // except: scanproc STATUS (0x100) reads 0x300 (done, ready), TBC 0x14
 // reads its value masked with 0x00888810, 0x18 reads 2 (done), the FIFO
 // counts read 0x4000 bytes free and the FIFO RAM reads 0. It never draws

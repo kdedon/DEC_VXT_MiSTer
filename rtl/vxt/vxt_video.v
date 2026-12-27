@@ -38,11 +38,11 @@
 // is at active (cur_x - hsync-to-active - CUR_DX, cur_y - vsync-to-active -
 // CUR_DY), one pixel further left for ID 1 (kernel bias 372 at hsync-to-
 // active 336, 243 at 208 for ID 3). That holds for monitor IDs 1 and 3
-// with configuration <3> = 0, the only boards whose kernel cursor bias (K:3AC20) follows the timing
-// registers (it adds the NVR centring the ROM applies to the raster).
+// with configuration <3> = 0, the only boards whose kernel cursor bias
+// follows the timing registers (it adds the NVR centring the ROM applies to the raster).
 // For the others the kernel's bias does not depend on the timing, so the
 // cursor sits at a fixed offset from the active area: with <3> = 1
-// (K:3ACAC, NVR byte 0x134 not 'U')
+// (NVR byte 0x134 not 'U')
 //   ID 1: 204,37  3/B: 276,29  5: 112,33  7: 92,30  9: 192,37
 //   D: 96,33  F: 80,30
 // and 0,0 for any other ID (the kernel leaves the bias at 0).

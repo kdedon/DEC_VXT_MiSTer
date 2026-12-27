@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and run the vxt_spx_engine bench (ROM vectors, simh and ROM-semantics models).
+# Build and run the vxt_spx_engine bench (ROM vectors, reference and ROM-semantics models).
 set -e
 cd "$(dirname "$0")"
 mkdir -p obj

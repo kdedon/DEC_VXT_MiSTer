@@ -1,4 +1,4 @@
-// tb_spxscroll.v - the SPX ROM console scroll (R:A9C) through vxt_io's CPU
+// tb_spxscroll.v - the SPX ROM console scroll through vxt_io's CPU
 // bus: one copy up a text row, BISB2 #2 on TBC+0x18, then up to 0x1FFFE polls.
 `timescale 1ns/1ps
 `default_nettype none
@@ -58,12 +58,12 @@ module tb_spxscroll;
 	localparam [31:0] TBC = 32'h39B00000, RAM = 32'h39B20000;
 	integer i, fails = 0;
 	reg [31:0] p, put, get, cnt;
-	function [31:0] tw(input integer k);      // overlay table at X:525C, 129 longwords
+	function [31:0] tw(input integer k);      // X server overlay table, 129 longwords
 		tw = k == 0 ? 32'h008123C0 : k == 128 ? 32'h00005191 :
 		     (k & 1) ? 32'h03C00000 + ((k >> 1) << 16) : 32'h80808080;
 	endfunction
-	// X:BD359-BD3A3: COMMAND, masks, XS..YEND (516 x 1 at 8 bits = 129
-	// longwords), overlay MPC, then 0x39200004 (VA 80066218+204, next page)
+	// as the X server: COMMAND, masks, XS..YEND (516 x 1 at 8 bits = 129
+	// longwords), overlay MPC, then 0x39200004
 	task start(input [31:0] mpc, input [31:0] xend);
 		begin
 			bus(1, 32'h390021EC, 32'h848B4208); bus(1, 32'h390001BC, 32'hA010E010);
@@ -74,7 +74,7 @@ module tb_spxscroll;
 			bus(1, 32'h391001FC, mpc); bus(1, 32'h39200004, 32'h40000000);
 		end
 	endtask
-	// X:BDB94-BDBC0: wait for CSR<11> clear, then get != 0 or put == 0
+	// wait for CSR<11> clear, then get != 0 or put == 0
 	task finish(input [8*16-1:0] name);
 		begin
 			for (i = 0; i < 1000; i = i + 1) begin
