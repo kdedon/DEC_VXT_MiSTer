@@ -36,7 +36,7 @@ The colormap is loaded by SPX microcode: entries 239C, 23FA and 21E2
   * Bit 15: trapezoid or polygon fill.
   * 0x44CB/0x4CCB: host stream, through the 0x239C/0x23AB overlays, which are streams (PutImage, GetImage, glyph or tile upload).
 * The second block uses the same label chains with labels 68/69/6A/6B added. It is probably the other pixel depth or format (stride 0xA040E040).
-* Labels 154-158 and 179-18D are in no group of the major-0 tables. They are probably in the major ≠ 0 tables, which were not parsed.
+* Labels 154-158 and 179-18D are in no group of the major-0 tables. They are probably in the major != 0 tables, which were not parsed.
 
 ### Operation descriptors (first block, 0x2C bytes each)
 
@@ -177,7 +177,7 @@ The colormap is loaded by SPX microcode: entries 239C, 23FA and 21E2
   * one 64-word patch at 0x3C0-0x3FF (also loaded by the kernel);
   * 12 large routines of 23-63 words, all loaded at 0x39C, one at a time;
   * 63 small blocks of 2-18 words at 0x000-0x011.
-* A second set for major ≠ 0 follows; it was not parsed.
+* A second set for major != 0 follows; it was not parsed.
 * Running this microcode directly is not practical. Every chain uses base labels in the on-chip ROM (BA:2003, 63:6010, 1:608F, ...), and overlay tails jump into it (0x3FE/0x3FF hold jumps to 0x516E/0x5191, labels 144/148). That ROM has never been dumped, and the 48-bit microword format is unknown.
 
 ## 4. How the X server issues an operation
@@ -186,19 +186,19 @@ The colormap is loaded by SPX microcode: entries 239C, 23FA and 21E2
 * **Loading a descriptor.** Arguments are the descriptor index and the ALU entry. ALU entry = label 0xB7+alu or 0x107+alu, i.e. MPC 0x2000+alu. It:
   1. realizes the overlays the descriptor needs;
   2. writes the chain registers, where MPC(l) is label l's MPC from the label table:
-     * 0x39001268 ← {MPC(+0xA), MPC(+8)};
-     * 0x3900226C ← {MPC(+0xE), MPC(+0xC)};
-     * 0x39002270 ← {MPC(+0x12), ALU entry};
-     * 0x39002274 ← {MPC(+0x16), MPC(+0x14)};
-     * 0x39002278 ← {MPC(+0x1A), MPC(+0x18)};
-     * 0x3900227C ← STRIDE (+0x1C);
-     * 0x390023CC ← {(+0x24)-4, (+0x24)-4};
+     * 0x39001268 <- {MPC(+0xA), MPC(+8)};
+     * 0x3900226C <- {MPC(+0xE), MPC(+0xC)};
+     * 0x39002270 <- {MPC(+0x12), ALU entry};
+     * 0x39002274 <- {MPC(+0x16), MPC(+0x14)};
+     * 0x39002278 <- {MPC(+0x1A), MPC(+0x18)};
+     * 0x3900227C <- STRIDE (+0x1C);
+     * 0x390023CC <- {(+0x24)-4, (+0x24)-4};
   3. writes COMMAND (+0x20) & mask to 0x390011EC;
   4. flushes the GC's pending (pointer, value) register list.
-* **Starting the operation.** The caller then writes MPC 0x390011FC ← MPC(slot 0 label) and 0x3900D7A4 ← MPC(slot 1 label). After that it streams per-item data to wide-decode registers.
+* **Starting the operation.** The caller then writes MPC 0x390011FC <- MPC(slot 0 label) and 0x3900D7A4 <- MPC(slot 1 label). After that it streams per-item data to wide-decode registers.
 * **Solid spans (vector +0x30).** The descriptor index is GC priv+0x58: 1 by default, 3 for width 1280, 2 for width 1024. Width 1280 uses descriptor 3: MPC 0x6000 (label 58, overlay 5), D7A4 = 0x0004, 0x274 = {0x6010, 0x200F}. Each span is two writes:
-  * 0x3900D330 ← {y, x};
-  * 0x3900D324 ← {1, w}.
+  * 0x3900D330 <- {y, x};
+  * 0x3900D324 <- {1, w}.
 * **Image data (vector +0x74).** The descriptor index is GC priv+0x3E (7/8/9), with data longwords written to 0x3900D338.
 * **Fill-style source label.** ValidateGC sets GC priv+0x3C to AB (FillTiled, 0x0011), AD (FillStippled, 0x2012) or AF (FillOpaqueStippled, 0x2014); FillSolid leaves it. SCN_SMALL_TILE_SETUP picks the same labels from the fill style. The same labels appear in DESTLOOP of a fill or copy (0x20102003, 0x00112003).
 * **Other screen vectors:**
