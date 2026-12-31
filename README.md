@@ -8,9 +8,13 @@ The ROM self-test passes, VXT software V2.1 boots over the network to the
 Terminal Manager, and DECterm and X clients work on the mono frame buffer
 or the SPX colour board.
 
-![SPX colour, 1280x1024: Terminal Manager with xeyes, xclock, oclock, xcalc, ico and two images](docs/img/vxt-spx-colour.png)
+![Boot ROM V1.5 after its self-test, asking for a network boot (MOP)](docs/img/vxt-selftest.png)
 
-![Mono frame buffer, 1024x864: xeyes, xclock, oclock, xcalc, ico and a dithered image](docs/img/vxt-mono.png)
+![SPX colour, 1280x1024: Terminal Manager with xclock, oclock, xeyes, xlogo, xcalc, ico and an image](docs/img/vxt-spx-colour.png)
+
+![SPX greyscale, 1280x1024: the same desktop](docs/img/vxt-spx-grey.png)
+
+![Mono frame buffer, 1024x864: Terminal Manager with xlogo, xclock, oclock, xeyes, ico and xcalc](docs/img/vxt-mono.png)
 
 The X clients run on a PC, their connection forwarded over SSH through
 the MiSTer to the VXT.
