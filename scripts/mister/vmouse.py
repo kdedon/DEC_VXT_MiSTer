@@ -6,6 +6,10 @@
 #   w:MS      wait MS milliseconds
 import fcntl, os, struct, sys, time
 
+# events go to whatever machine runs this: refuse anywhere but a MiSTer
+if not (os.path.isfile('/tmp/CORENAME') and os.path.isdir('/media/fat')):
+    sys.exit('vmouse.py: not on a MiSTer (no /tmp/CORENAME or /media/fat), nothing sent')
+
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
 REL_X, REL_Y = 0, 1
 BTN = {'l': 0x110, 'r': 0x111, 'mid': 0x112}
