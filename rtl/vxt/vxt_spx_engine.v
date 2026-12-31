@@ -1,7 +1,7 @@
 // SPX (DEC 21-30389 scan processor + TBC) drawing engine for the VXT 2000.
 //
 // The scanproc microcode is not emulated: the MPC value written selects a
-// fixed-function unit.  Semantics follow the SPX option ROM's self-tests.
+// fixed-function unit.  Passes the SPX option ROM's self-tests.
 //
 // Common rules:
 //   * Pixel (x, y) of an op is at DSTPIX[23:0] + (y-YS)*dpitch + (x-XS), the
@@ -55,10 +55,9 @@
 //          bit 10).  XEND/YEND inclusive, 4 pixels per longword, byte 0
 //          first; read data ANDed with READ_MASK[7:0].  0x201E waits for
 //          TBC CSR bit 11 (STRR may be written after MPC).
-//   These four entries wait for TBC CSR bit 11 (stream status, set by a
-//   TBC CMD stream command) before moving data: on the VXT, 0x239C and
-//   0x23A2 are X server overlays, followed by the 0x39200004 start below,
-//   which aborts them.
+//   The entries 0x001F to 0x23A2 wait for TBC CSR bit 11 (stream status,
+//   set by a TBC CMD stream command) before moving data: on the VXT, 0x239C and 0x23A2 are X
+//   server overlays, followed by the 0x39200004 start below, which aborts them.
 //   0x2153, 0x23C0, 0x03C0  no-op, no done.
 //   X server rectangles: MPC 0x608F, 0x6010 or 0x639C
 //          is written first (no-op here); the op runs on the size write to
@@ -186,8 +185,8 @@
 //     last op once the engine is idle.
 //   * A stream continues where it stopped when FIFO 0 runs dry or fills.
 //     Stream read stops at the end of the rectangle, puts a final partial
-//     longword (zero-padded) and signals done.  A diag FIFO 0 clear, sync
-//     reset or a new MPC write aborts a stream without done.
+//     longword (zero-padded) and signals done.  A diag FIFO 0 clear, sync reset or a new MPC write aborts a
+//     stream without done.
 //   * FIFO pointers wrap at the FIFO depth.
 //     Put and get read and write as byte offsets.  Writing put (the VXT X
 //     server fills FIFO RAM directly, then writes put) sets the count to
@@ -1241,13 +1240,8 @@ wire [15:0] x_py = x_pos[31:16] + (x_ao ? r_org[31:16] : 16'd0);
 wire [15:0] x_px = x_pos[15:0]  + (x_ao ? r_org[15:0]  : 16'd0);
 // 16 x 16 masked fill: offset of the pattern's row 0 (band row k = 0x330 y
 // mod 16) and of row (absolute y mod 16) from SRCPIX
-// 4-bit multiplies, in logic
-function [19:0] mul4(input [3:0] a, input [15:0] b);
-    mul4 = ({20{a[0]}} & {4'd0, b})       + ({20{a[1]}} & {3'd0, b, 1'b0}) +
-           ({20{a[2]}} & {2'd0, b, 2'b0}) + ({20{a[3]}} & {1'd0, b, 3'b0});
-endfunction
-wire [19:0]        x_pk = mul4(x_pos[19:16], r_stride[31:16]);
-wire [19:0]        x_qk = mul4(x_py[3:0], r_stride[31:16]);
+(* multstyle = "dsp" *) wire [19:0] x_pk = x_pos[19:16] * r_stride[31:16];
+(* multstyle = "dsp" *) wire [19:0] x_qk = x_py[3:0] * r_stride[31:16];
 wire signed [20:0] x_pd = {1'b0, x_qk} - {1'b0, x_pk};
 // DSTPIX + y * STRIDE low + x for the op being started: an X op or upload
 // (y, x from 0x330), a glyph (YS, glyph x) or a trapezoid (YS, 0); one
