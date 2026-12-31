@@ -453,13 +453,13 @@ module vxt_io #(
 	);
 
 	// ------------------------------------------------------ SGEC
-	vxt_sgec sgec (
+	vxt_sgec #(.REV(5'd1)) sgec (
 		.clk(clk), .reset(rst),
 		.sel(sel_sgec), .wr(pio_wr), .addr(pio_addr[5:2]), .be(pio_be),
 		.wdata(pio_wdata), .rdata(sgec_rdata), .ack(sgec_ack),
 		.irq(sgec_irq), .ivec(sgec_ivec), .ipl(sgec_ipl),
 		.dma_req(sg_req), .dma_wr(sg_wr), .dma_addr(sg_addr), .dma_be(sg_be),
-		.dma_wdata(sg_wdata), .dma_rdata(sg_rdata), .dma_ack(sg_ack),
+		.dma_wdata(sg_wdata), .dma_rdata(sg_rdata), .dma_ack(sg_ack), .dma_err(sg_nx),
 		.tx_valid(tx_valid), .tx_data(tx_data), .tx_last(tx_last),
 		.tx_ready(tx_ready),
 		.rx_valid(rx_valid), .rx_data(rx_data), .rx_last(rx_last), .rx_room(rx_room)

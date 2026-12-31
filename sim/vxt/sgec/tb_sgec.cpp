@@ -22,6 +22,7 @@ static int fails;
 static const uint32_t MEMSZ = 0x40000;
 static uint8_t mem[MEMSZ];
 static int dma_wait = -1;
+static int dma_extra;		// added to each DMA latency
 static unsigned rng = 12345;
 static unsigned rnd() { rng = rng * 1103515245 + 12345; return (rng >> 16) & 0x7fff; }
 
@@ -45,7 +46,7 @@ static void tick() {
 	// inputs for this cycle (set before the edge)
 	bool ack = false;
 	if (t->dma_req) {
-		if (dma_wait < 0) dma_wait = rnd() % 6;
+		if (dma_wait < 0) dma_wait = rnd() % 6 + dma_extra;
 		if (dma_wait == 0) ack = true; else dma_wait--;
 	}
 	t->dma_ack = ack;
@@ -501,6 +502,7 @@ int main(int argc, char **argv) {
 	}
 
 	CHECK((rcsr(CSR10) & 0xffff) == 0, "missed frames");
+	CHECK((rcsr(CSR10) >> 16 & 0x1f) == 1, "CSR10 revision %u, want the VXT's 1", rcsr(CSR10) >> 16 & 0x1f);
 
 	// boot-load stress: a request, then a 1022-byte reply, LAN broadcasts
 	// and multicasts in between, the driver answering late
@@ -712,10 +714,11 @@ int main(int argc, char **argv) {
 		Frame big = mkframe(mcast, 1500, 602);
 		memcpy(mem + TXBUF + 0x400, &big[0], 1500);
 		zestart({{TXBUF + 0x400, 1500}});
-		for (int i = 0; i < 20000 && (inq || tx_cur.size() < 100); i++) run(1);
+		for (int i = 0; i < 20000 && tx_cur.size() < 100; i++) run(1);
 		CHECK(tx_seen.size() == txs, "drain case: frame finished before the switch");
 		wcsr(CSR6, rcsr(CSR6) & ~(NICSR6_ST | NICSR6_SR));
 		wait_csr5(NICSR5_TS | NICSR5_RS, 0, true);
+		run(200);	// the TI of the frame's descriptor comes once the process stops
 		wcsr(CSR6, rcsr(CSR6) | NICSR6_OM_ILBK);
 		wcsr(CSR6, rcsr(CSR6) | NICSR6_ST | NICSR6_SR);
 		ilbk = true;
@@ -772,10 +775,12 @@ int main(int argc, char **argv) {
 		wr16(D2 + 2, OW);
 		wcsr(CSR5, rcsr(CSR5));
 		// the poll's descriptor read is under way when CSR3 is written
+		dma_extra = 16;
 		t->sel = 1; t->wr = 1; t->addr = CSR2 >> 2; t->be = 0xf; t->wdata = 1;
 		delay(4);
 		t->sel = 1; t->wr = 1; t->addr = CSR3 >> 2; t->be = 0xf; t->wdata = D2;
 		delay(4);
+		dma_extra = 0;
 		uint32_t c3 = rcsr(CSR3);
 		CHECK(c3 == D2, "CSR3 at the look: %08x, want %08x", c3, D2);
 		delay(200);

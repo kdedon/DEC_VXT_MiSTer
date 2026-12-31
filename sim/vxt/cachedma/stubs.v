@@ -24,6 +24,7 @@ module vxt_sgec (
 	output wire [31:0] dma_wdata,
 	input  wire [31:0] dma_rdata,
 	input  wire        dma_ack,
+	input  wire        dma_err,
 	output wire        tx_valid,
 	output wire [7:0]  tx_data,
 	output wire        tx_last,

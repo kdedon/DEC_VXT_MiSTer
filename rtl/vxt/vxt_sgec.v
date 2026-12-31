@@ -1,4 +1,4 @@
-// DEC SGEC (DC541) Ethernet controller, VXT 2000 (CSRs at 0x20008000).
+// DEC SGEC (DC541) Ethernet controller.
 //
 // Host side: CSR0-CSR15 (longword registers), one interrupt request.
 // Memory side: one DMA master port (req held until ack) that walks the
@@ -21,10 +21,10 @@
 //   - main sequencer: serves the transmit and the receive process one
 //     descriptor (transmit) or one frame (receive) at a time over the
 //     single DMA port;
-//   - transmit FIFO (4 KB M10K) + frame-length queue, drained to the line
+//   - transmit FIFO (2 KB M10K) + frame-length queue, drained to the line
 //     (or to the receive input in internal loopback);
 //   - receive input stage: stores incoming frames in the receive FIFO
-//     (4 KB M10K), filters them against the setup-frame address table
+//     (2 KB M10K), filters them against the setup-frame address table
 //     (16 x 48-bit, sequential compare), commits or rewinds per frame;
 //   - CSR block (combinational read, ack = sel); CSR11-13 (diagnostic)
 //     are plain storage for the self-test's register check.
@@ -32,15 +32,34 @@
 // its data is in the FIFO; a frame is sent on the line after its last
 // descriptor is closed.  The receive FIFO holds frames while the receive
 // list is unavailable, and a suspended receive process re-polls the list
-// on its own when frames are waiting.  A frame that fills its buffer has
-// the next descriptor read before this one is closed; if that is not
-// owned, the frame ends here with RDES0<LE>.
+// on its own when frames are waiting.  After each frame the next receive
+// descriptor is looked at, so that the process is suspended, and CSR3 can
+// be written, as soon as the list is used up.
+//
+// The TI of a frame with IC comes with the look at the next descriptor, as
+// one interrupt with the TI of a list that ends there.  A memory error
+// (dma_err) stops both processes and sets CSR5<ME>; both list addresses
+// must then be written again.
+//
+// Buffers are at a physical address, or (xDES1<VA>, with <VT>) at the page
+// offset in xDES2 of the pages in a vector of PTEs, xDES3 its physical
+// address:
+//
+//	xDES3 --> PTE --> page   from the offset on
+//	          PTE --> page
+//	          ...
+//
+// A PTE without its valid bit, or a system virtual PTE address (VT clear),
+// ends the descriptor with <TN>.  Diagnostic descriptors, the chip's code
+// patches, are closed unread.
 //
 // Single clock (clk), synchronous active-high reset.
 
 `default_nettype none
 
-module vxt_sgec (
+module vxt_sgec #(
+	parameter [4:0] REV = 5'd3	// CSR10 revision: 1 in the VXT 2000, 3 in the KA49
+) (
 	input  wire        clk,
 	input  wire        reset,
 
@@ -64,6 +83,7 @@ module vxt_sgec (
 	output reg  [31:0] dma_wdata,
 	input  wire [31:0] dma_rdata,
 	input  wire        dma_ack,
+	input  wire        dma_err,	// with ack: no memory there
 
 	// line side, transmit
 	output wire        tx_valid,
@@ -86,12 +106,11 @@ localparam [4:0]
 	S_TDEC  = 5'd5,  S_TDATA = 5'd6, S_TBYTE = 5'd7, S_TWB = 5'd8,
 	S_RD0   = 5'd9,  S_RD1 = 5'd10, S_RD2 = 5'd11, S_RD3 = 5'd12,
 	S_RDATA = 5'd13, S_RWR = 5'd14, S_RNEXT = 5'd15, S_RSKIP = 5'd16,
-	S_RWB   = 5'd17, S_RN0 = 5'd18, S_RN1 = 5'd19, S_RN3 = 5'd20;
+	S_RWB   = 5'd17, S_PTE = 5'd18,
+	S_RN0   = 5'd19, S_RN1 = 5'd20, S_RN3 = 5'd21;
 
 localparam [11:0] FRAME_CAP = 12'd2048;	// bytes stored per frame
-// Shorter frames are dropped.  The chip's limit is 64 bytes, but frames
-// from the line here are not padded as a wire would pad them.
-localparam [13:0] RUNT_LEN  = 14'd24;
+localparam [13:0] RUNT_LEN  = 14'd24;	// shorter frames are dropped
 localparam [31:0] CSR6_MBO  = 32'h01e7f000;
 localparam [30:0] CSR6_INIT = 31'h02000000;	// burst limit 1
 
@@ -127,23 +146,24 @@ assign ack = sel;
 //--------------------------------------------------------------------
 // transmit FIFO and frame-length queue
 //--------------------------------------------------------------------
-(* ramstyle = "M10K" *) reg [7:0] tf_mem [0:4095];
-reg  [12:0] tf_wptr, tf_fstart;	// written by the sequencer
-reg  [12:0] tf_rptr;		// drain side
-wire [12:0] tf_rptr_d;
+(* ramstyle = "M10K" *) reg [7:0] tf_mem [0:2047];	// one frame of FRAME_CAP bytes
+reg  [11:0] tf_wptr, tf_fstart;	// written by the sequencer
+reg  [11:0] tf_rptr;		// drain side
+wire [11:0] tf_rptr_d;
 reg  [7:0]  tf_q;
 wire        tf_we;
 wire [7:0]  tf_wd;
 
 always @(posedge clk) begin
 	if (tf_we)
-		tf_mem[tf_wptr[11:0]] <= tf_wd;
-	tf_q <= tf_mem[tf_rptr_d[11:0]];
+		tf_mem[tf_wptr[10:0]] <= tf_wd;
+	tf_q <= tf_mem[tf_rptr_d[10:0]];
 end
 
 reg  [12:0] txl_mem [0:15];	// committed frames: {AC, length}
 reg  [4:0]  txl_wptr, txl_rptr;
 wire [4:0]  txl_used = txl_wptr - txl_rptr;
+reg         txl_new;		// entry written in the last clock
 
 // drain: committed frames to the line and/or to receive (loopback):
 // data, zero padding to 60 bytes, the FCS unless AC (not to the line)
@@ -163,7 +183,7 @@ wire        dr_last = (dr_cnt == dr_total - 12'd1);
 wire        dr_line = ~lb_int & ~dr_fcs_ph;
 wire        dr_ready = dr_line ? tx_ready : 1'b1;
 wire        dr_xfer = dr_valid & dr_ready;
-assign tf_rptr_d = tf_rptr + {12'd0, dr_xfer & dr_data_ph};
+assign tf_rptr_d = tf_rptr + {11'd0, dr_xfer & dr_data_ph};
 
 assign tx_valid = dr_valid & dr_line;
 assign tx_data  = dr_byte;
@@ -176,12 +196,12 @@ always @(posedge clk) begin
 		dr_len <= 12'd0;
 		dr_cnt <= 12'd0;
 		dr_crc <= 32'hFFFFFFFF;
-		tf_rptr <= 13'd0;
+		tf_rptr <= 12'd0;
 		txl_rptr <= 5'd0;
 	end else begin
 		tf_rptr <= tf_rptr_d;
 		if (!dr_act) begin
-			if (txl_used != 5'd0) begin
+			if (txl_used != 5'd0 && !txl_new) begin
 				dr_act <= 1'b1;
 				{dr_ac, dr_len} <= txl_mem[txl_rptr[3:0]];
 				dr_cnt <= 12'd0;
@@ -199,23 +219,20 @@ always @(posedge clk) begin
 end
 
 //--------------------------------------------------------------------
-// address filter table (setup frame), 16 entries.  A setup frame
+// address filter table: the setup frame, 16 x 8 bytes.  A setup frame
 // with SDES1<25> set is an imperfect filtering frame: bytes 0-63 are
 // the 512-bit hash table (bit = CRC(destination)<8:0>, multicast only),
 // bytes 64-69 the one physical address (entry 8).
 //--------------------------------------------------------------------
-localparam [13:0] FLT_N = 14'd16;
-(* ramstyle = "no_rw_check, MLAB" *) reg [47:0] flt_mem [0:FLT_N-1];
-reg  [7:0]  hsh_mem [0:63];
-wire        flt_we, hsh_we;
+(* ramstyle = "no_rw_check, MLAB" *) reg [63:0] flt_mem [0:15];
+wire        flt_we;
 wire [3:0]  flt_waddr;
-wire [47:0] flt_wd;
-wire [5:0]  hsh_waddr;
-wire [7:0]  hsh_wd;
+wire [63:0] flt_wd;
 reg  [3:0]  cmp_idx, cmp_qi;
-reg  [47:0] flt_q;
+reg  [63:0] flt_q;
 reg         flt_valid;		// a setup frame has been loaded
 reg         flt_hash;		// imperfect filtering
+reg         flt_inv;		// inverse filtering
 wire        hp = flt_hash | csr6_q[0];
 
 always @(posedge clk) begin
@@ -223,17 +240,15 @@ always @(posedge clk) begin
 		flt_mem[flt_waddr] <= flt_wd;
 	flt_q <= flt_mem[cmp_idx];
 	cmp_qi <= cmp_idx;
-	if (hsh_we)
-		hsh_mem[hsh_waddr] <= hsh_wd;
 end
 
 //--------------------------------------------------------------------
 // receive FIFO, frame queue and input stage
 //--------------------------------------------------------------------
-(* ramstyle = "M10K" *) reg [7:0] rf_mem [0:4095];
-reg  [12:0] rf_wptr, rf_fstart;	// input stage
-reg  [12:0] rf_rptr;		// sequencer
-wire [12:0] rf_rptr_d;
+(* ramstyle = "M10K" *) reg [7:0] rf_mem [0:2047];
+reg  [11:0] rf_wptr, rf_fstart;	// input stage
+reg  [11:0] rf_rptr;		// sequencer
+wire [11:0] rf_rptr_d;
 reg  [7:0]  rf_q;
 wire        rf_we;
 
@@ -241,6 +256,8 @@ wire        rf_we;
 reg  [29:0] rxl_mem [0:15];
 reg  [4:0]  rxl_wptr, rxl_rptr;
 wire [4:0]  rxl_used = rxl_wptr - rxl_rptr;
+reg         rxl_new;		// entry written in the last clock
+wire        rxl_rdy = (rxl_used != 5'd0) & ~rxl_new;
 
 // line input with a good FCS appended (the line's gap is 16 clocks)
 reg         lr_act;
@@ -281,24 +298,24 @@ reg  [47:0] ri_dst;
 reg  [15:0] ri_tl;
 reg         ri_match;
 reg         cmp_run, cmp_v;
-reg  [15:0] mfc;		// CSR10<MFC>: frames passing the filter lost for lack of room
+reg  [15:0] mfc;		// missed frame count
 reg  [31:0] ri_crc;
 wire        mfc_clr = csr_rd & (addr == 4'd10);
 
 wire [13:0] ri_n = ri_act ? ri_cnt : 14'd0;	// index of this byte
 wire        ri_drop_n = ri_act ? ri_drop : (rs == PS_STOP);
-wire [12:0] rf_used = rf_wptr - rf_rptr;
-wire        ri_full = rf_used[12];
-assign      rx_room = (rf_used <= 13'd4096 - 13'd1540) & ~rxl_used[4];
+wire [11:0] rf_used = rf_wptr - rf_rptr;
+wire        ri_full = rf_used[11];
+assign      rx_room = (rf_used <= 12'd2048 - 12'd1540) & ~rxl_used[4];
 wire        ri_store = in_v & ~ri_drop_n & ~(ri_act & ri_ovf) & (ri_n < {2'b00, FRAME_CAP});
 wire        ri_ovf_now = ri_store & ri_full;
 assign      rf_we = ri_store & ~ri_full;
 wire [13:0] ri_len = ri_n + 14'd1;
 wire        ri_mcast = (ri_n == 14'd0) ? in_d[0] : ri_dst[0];
-reg         ri_hmatch;		// hash table bit of a multicast destination
+reg  [8:0]  ri_hash;		// hash table bit of the destination
 wire        ri_pass = (csr6_q[2:1] == 2'b01) |
 		      ((csr6_q[2:1] == 2'b10) & ri_mcast) |
-		      (hp & ri_mcast ? ri_hmatch : ri_match);
+		      (ri_match ^ (flt_inv & ~hp & (csr6_q[2:1] == 2'b00)));
 wire        ri_lost = (ri_act & ri_ovf) | ri_ovf_now | (rxl_used[4]);
 wire        ri_accept = ~ri_drop_n & ~ri_lost & (ri_len >= RUNT_LEN) & ri_pass;
 wire [11:0] ri_stored = (ri_len > {2'b00, FRAME_CAP}) ? FRAME_CAP : ri_len[11:0];
@@ -306,19 +323,13 @@ wire [31:0] ri_crc_n = crc8(ri_act ? ri_crc : 32'hFFFFFFFF, in_d);
 
 always @(posedge clk) begin
 	if (rf_we)
-		rf_mem[rf_wptr[11:0]] <= in_d;
-	rf_q <= rf_mem[rf_rptr_d[11:0]];
+		rf_mem[rf_wptr[10:0]] <= in_d;
+	rf_q <= rf_mem[rf_rptr_d[10:0]];
 end
 
-// destination compare: starts after byte 5, one entry per clock.  Entry
-// k is read k+1 and compared k+2 clocks after byte 5, so the match is
-// final FLT_N+1 clocks after it.  Bytes come at most one per clock, so the
-// last byte of the shortest frame kept, where the frame is accepted, can
-// come RUNT_LEN-6 clocks after byte 5: RUNT_LEN must be at least FLT_N+8.
-generate if (RUNT_LEN < FLT_N + 14'd8) begin : g_cmp_budget
-	sgec_filter_compare_slower_than_runt_limit u_err ();	// stops the build
-end endgenerate
-wire [7:0]  hsh_rd = hsh_mem[ri_crc_n[8:3]];
+// destination compare: starts after byte 5, one entry per clock
+wire        cmp_hit = (hp & ri_dst[0]) ? (cmp_qi == {1'b0, ri_hash[8:6]}) & flt_q[ri_hash[5:0]] :
+		      (flt_q[47:0] == ri_dst) & (~hp | (cmp_qi == 4'd8));
 always @(posedge clk) begin
 	if (reset) begin
 		cmp_run <= 1'b0;
@@ -331,14 +342,14 @@ always @(posedge clk) begin
 			cmp_run <= 1'b1;
 			cmp_idx <= 4'd0;
 			ri_match <= 1'b0;
-			ri_hmatch <= hsh_rd[ri_crc_n[2:0]];
+			ri_hash <= ri_crc_n[8:0];
 		end else begin
 			if (cmp_run) begin
 				cmp_idx <= cmp_idx + 4'd1;
-				if ({10'd0, cmp_idx} == FLT_N - 14'd1)
+				if (cmp_idx == 4'd15)
 					cmp_run <= 1'b0;
 			end
-			if (cmp_v && flt_valid && flt_q == ri_dst && (!hp || cmp_qi == 4'd8))
+			if (cmp_v && flt_valid && cmp_hit)
 				ri_match <= 1'b1;
 		end
 	end
@@ -352,19 +363,21 @@ always @(posedge clk) begin
 		ri_cnt <= 14'd0;
 		ri_dst <= 48'd0;
 		ri_tl <= 16'd0;
-		rf_wptr <= 13'd0;
-		rf_fstart <= 13'd0;
+		rf_wptr <= 12'd0;
+		rf_fstart <= 12'd0;
 		rxl_wptr <= 5'd0;
+		rxl_new <= 1'b0;
 		mfc <= 16'd0;
 	end else if (srst) begin
-		rf_wptr <= 13'd0;
-		rf_fstart <= 13'd0;
+		rf_wptr <= 12'd0;
+		rf_fstart <= 12'd0;
 		rxl_wptr <= 5'd0;
 		ri_drop <= 1'b1;	// rest of a frame in progress
 		if (in_v && in_l)
 			ri_act <= 1'b0;
 		mfc <= 16'd0;
 	end else begin
+		rxl_new <= in_v && in_l && ri_accept;
 		if (mfc_clr)
 			mfc <= 16'd0;
 		if (in_v) begin
@@ -383,7 +396,7 @@ always @(posedge clk) begin
 			if (ri_n == 14'd13)
 				ri_tl[7:0] <= in_d;
 			if (rf_we)
-				rf_wptr <= rf_wptr + 13'd1;
+				rf_wptr <= rf_wptr + 12'd1;
 			if (in_l) begin
 				ri_act <= 1'b0;
 				if (ri_accept) begin
@@ -391,11 +404,12 @@ always @(posedge clk) begin
 						om_q & {2{lb_any}},
 						(ri_tl > 16'd1500), ri_len, ri_stored};
 					rxl_wptr <= rxl_wptr + 5'd1;
-					rf_fstart <= rf_wptr + {12'd0, rf_we};
+					rf_fstart <= rf_wptr + {11'd0, rf_we};
 				end else
 					rf_wptr <= rf_fstart;
-				if (!ri_drop_n && ri_lost && ri_pass && ri_len >= RUNT_LEN)
-					mfc <= mfc_clr ? 16'd1 : mfc + {15'd0, mfc != 16'hffff};
+				if (!ri_drop_n && ri_lost && ri_pass && ri_len >= RUNT_LEN &&
+				    (mfc_clr || mfc != 16'hffff))
+					mfc <= mfc_clr ? 16'd1 : mfc + 16'd1;
 			end else
 				ri_act <= 1'b1;
 		end
@@ -413,7 +427,8 @@ reg  [15:2] csr0_iv;
 reg  [31:0] csr3_q, csr4_q, csr7_q, csr9_q, csr11_q, csr12_q;
 reg  [7:0]  csr13_q;
 reg         csr3_set, csr4_set;
-reg         ti, ri, ru;
+reg         ti, ri, ru, me;
+reg         ti_ic;			// TI due with the next descriptor
 reg         tx_poll, rx_poll, ru_arm, rx_check;
 reg         rx_redo;		// CSR3 written while the descriptor is read
 reg  [11:0] repoll_cnt;
@@ -425,17 +440,17 @@ reg  [14:0] t_bs;
 reg  [31:0] t_addr;		// buffer byte address
 reg  [14:0] t_rem;
 reg  [31:0] t_word;
-reg         tx_in_frame, tx_setup, tx_se, tx_le, tx_ac;
+reg         tx_in_frame, tx_setup, tx_se, tx_le, tx_tn, tx_ac;
 reg  [11:0] tx_flen;
 reg  [6:0]  so_cnt;
-reg  [39:0] so_acc;
+reg  [55:0] so_acc;
 
 // receive frame in progress
-reg         r_ca;
+reg         r_ca, r_va, r_vt;
 reg  [14:0] r_bs;
 reg  [31:0] r_addr;
 reg  [14:0] r_rem;		// room left in buffer
-reg         rx_in_frame, r_first, r_lastseg, r_abort;
+reg         rx_in_frame, r_first, r_lastseg, r_abort, r_tn, r_bo;
 reg         r_le;		// no next buffer: the frame ends here
 reg  [31:2] n_ptr;		// next descriptor
 reg  [13:0] f_true;
@@ -446,36 +461,42 @@ reg  [31:0] w_acc;
 reg  [3:0]  w_be;
 reg  [31:2] w_addr;
 
+// next PTE of the buffer in progress
+reg  [31:2] p_ptr;
+reg         p_rx;		// a receive buffer
+wire        t_va = td1[14] & (td1[13:12] == 2'b00) & ~td1[15];
+wire        p_vt = p_rx ? r_vt : td1[7];
+
 wire        st = csr6_q[11];
 wire        sr = csr6_q[10];
-wire [12:0] tf_used = tf_wptr - tf_rptr;
-wire        tx_space = (tf_used <= 13'd2048) && (txl_used < 5'd15);
+wire [11:0] tf_used = tf_wptr - tf_rptr;
+// the FIFO holds one longest frame: the next starts when it is empty and,
+// in loopback, when a running receiver has room for it
+wire        tx_space = (tf_used == 12'd0) && (txl_used < 5'd15) &&
+		       (~lb_any | rx_room | (rs != PS_RUN));
 
 wire [7:0]  t_byte = t_word[t_addr[1:0]*8 +: 8];
 assign tf_we = (state == S_TBYTE) && !tx_setup && (tx_flen < FRAME_CAP);
 assign tf_wd = t_byte;
-assign flt_we = (state == S_TBYTE) && tx_setup && (so_cnt[2:0] == 3'd5);
+assign flt_we = (state == S_TBYTE) && tx_setup && (so_cnt[2:0] == 3'd7);
 assign flt_waddr = so_cnt[6:3];
-assign hsh_we = (state == S_TBYTE) && tx_setup && !so_cnt[6];
-assign hsh_waddr = so_cnt[5:0];
-assign hsh_wd = t_byte;
 assign flt_wd = {t_byte, so_acc};
 
 wire        rx_pop  = (state == S_RDATA) && (f_rem != 12'd0) && (r_rem != 15'd0);
 wire        rx_skip = (state == S_RSKIP);
-assign rf_rptr_d = rf_rptr + {12'd0, rx_pop} + (rx_skip ? {1'b0, f_rem} : 13'd0);
+assign rf_rptr_d = rf_rptr + {11'd0, rx_pop} + (rx_skip ? f_rem : 12'd0);
 
 wire        tl_err = (f_true > 14'd1518);
 wire        ce_err = r_lastseg & f_ce;
 wire        le_err = r_lastseg & (r_abort | r_le);
-wire [15:0] rdes0 = {tl_err | le_err | ce_err, le_err,
-		     f_dt, 1'b0, 1'b0, r_first, r_lastseg, tl_err,
-		     1'b0, f_ft, 3'd0, ce_err, 1'b0};
+wire [15:0] rdes0 = {tl_err | le_err | ce_err | r_tn, le_err,
+		     f_dt, 1'b0, r_bo, r_first, r_lastseg, tl_err,
+		     1'b0, f_ft, 1'b0, r_tn, 1'b0, ce_err, 1'b0};
 
 // transmit status of a frame's last descriptor
 wire        tx_fc = lb_int & csr6_q[6];		// forced collision
 wire [1:0]  tx_nclo = {2{lb_int}};
-wire        tx_fin = !tx_setup && !tx_le && td1[9];
+wire        tx_fin = !tx_setup && !tx_le && !tx_tn && td1[9];
 
 // no frame under way on any path: the operating mode can change
 wire        line_idle = !ri_act && !lr_act && !lr_fcs && !rx_valid && !dr_act && txl_used == 5'd0;
@@ -505,6 +526,9 @@ always @(posedge clk) begin
 		ti <= 1'b0;
 		ri <= 1'b0;
 		ru <= 1'b0;
+		me <= 1'b0;
+		ti_ic <= 1'b0;
+		txl_new <= 1'b0;
 		tx_poll <= 1'b0;
 		rx_poll <= 1'b0;
 		ru_arm <= 1'b0;
@@ -513,13 +537,15 @@ always @(posedge clk) begin
 		repoll_cnt <= 12'd0;
 		flt_valid <= 1'b0;
 		flt_hash <= 1'b0;
+		flt_inv <= 1'b0;
 		dma_req <= 1'b0;
 		dma_wr <= 1'b0;
 		dma_be <= 4'h0;
 		tx_in_frame <= 1'b0;
 		tx_setup <= 1'b0;
 		rx_in_frame <= 1'b0;
-		rf_rptr <= 13'd0;
+		f_rem <= 12'd0;
+		rf_rptr <= 12'd0;
 		rxl_rptr <= 5'd0;
 		w_be <= 4'h0;
 		if (reset) begin
@@ -535,13 +561,14 @@ always @(posedge clk) begin
 			csr13_q <= 8'd0;
 			tx_ptr <= 30'd0;
 			rx_ptr <= 30'd0;
-			tf_wptr <= 13'd0;
-			tf_fstart <= 13'd0;
+			tf_wptr <= 12'd0;
+			tf_fstart <= 12'd0;
 			txl_wptr <= 5'd0;
 		end else
 			tf_wptr <= tf_fstart;	// drop an unfinished frame
 	end else begin
 		rf_rptr <= rf_rptr_d;
+		txl_new <= 1'b0;
 		if (!id_done && !rst_pend) begin
 			id_cnt <= id_cnt + 6'd1;
 			if (id_cnt == 6'd63)
@@ -579,6 +606,7 @@ always @(posedge clk) begin
 					if (wdata[1]) ti <= 1'b0;
 					if (wdata[2]) ri <= 1'b0;
 					if (wdata[3]) ru <= 1'b0;
+					if (wdata[4]) me <= 1'b0;
 				end
 			end
 			4'd6: begin
@@ -617,6 +645,10 @@ always @(posedge clk) begin
 				ts <= PS_RUN;
 				tx_poll <= 1'b0;
 			end
+			if (ti_ic && ts != PS_RUN) begin
+				ti <= 1'b1;
+				ti_ic <= 1'b0;
+			end
 
 			// receive process state changes
 			if (rs == PS_SUSP && rxl_used != 5'd0)
@@ -633,7 +665,7 @@ always @(posedge clk) begin
 			// work selection; a suspended process stays so while it looks
 			if (!rst_pend) begin
 				if ((rs == PS_RUN && (sr || rx_in_frame) &&
-				     (rx_check || rx_in_frame || rxl_used != 5'd0)) ||
+				     (rx_check || rx_in_frame || rxl_rdy)) ||
 				    (rs == PS_SUSP && sr && (rx_poll || repoll_cnt == 12'hfff)))
 					state <= S_RD0;
 				else if (ts == PS_RUN && (st || tx_in_frame) &&
@@ -652,6 +684,9 @@ always @(posedge clk) begin
 				tx_poll <= 1'b0;
 			end else if (dma_ack) begin
 				dma_req <= 1'b0;
+				if (ti_ic)
+					ti <= 1'b1;
+				ti_ic <= 1'b0;
 				if (!dma_rdata[31]) begin
 					if (tx_in_frame) begin
 						tx_in_frame <= 1'b0;
@@ -678,15 +713,20 @@ always @(posedge clk) begin
 					state <= S_TD2;
 				end else if (state == S_TD2) begin
 					t_bs <= dma_rdata[30:16];
+					t_addr[8:0] <= dma_rdata[8:0];
 					state <= S_TD3;
 				end else begin
-					t_addr <= dma_rdata;
+					p_ptr <= dma_rdata[31:2];
+					p_rx <= 1'b0;
+					if (!t_va)
+						t_addr <= dma_rdata;
 					state <= S_TDEC;
 				end
 			end
 		end
 		S_TDEC: begin
 			tx_le <= 1'b0;
+			tx_tn <= 1'b0;
 			tx_se <= 1'b0;
 			tx_setup <= 1'b0;
 			if (td1[15]) begin			// chain
@@ -698,6 +738,9 @@ always @(posedge clk) begin
 				t_rem <= (t_bs == 15'd128) ? 15'd128 : 15'd0;
 				so_cnt <= 7'd0;
 				state <= S_TDATA;
+			end else if (td1[13:12] == 2'b11) begin	// diagnostic
+				tx_setup <= 1'b1;
+				state <= S_TWB;
 			end else if (td1[10]) begin		// first segment
 				if (tx_in_frame)
 					tf_wptr <= tf_fstart;
@@ -705,14 +748,14 @@ always @(posedge clk) begin
 				tx_ac <= td1[11];
 				tx_flen <= 12'd0;
 				t_rem <= t_bs;
-				state <= S_TDATA;
+				state <= (t_va && t_bs != 15'd0) ? S_PTE : S_TDATA;
 			end else if (!tx_in_frame) begin	// segment out of order
 				tx_le <= 1'b1;
 				t_rem <= 15'd0;
 				state <= S_TWB;
 			end else begin
 				t_rem <= t_bs;
-				state <= S_TDATA;
+				state <= (t_va && t_bs != 15'd0) ? S_PTE : S_TDATA;
 			end
 		end
 		S_TDATA: begin
@@ -731,16 +774,18 @@ always @(posedge clk) begin
 		end
 		S_TBYTE: begin
 			if (tx_setup) begin
-				if (so_cnt[2:0] < 3'd5)
+				if (so_cnt[2:0] != 3'd7)
 					so_acc[so_cnt[2:0]*8 +: 8] <= t_byte;
 				so_cnt <= so_cnt + 7'd1;
 			end else if (tf_we) begin
-				tf_wptr <= tf_wptr + 13'd1;
+				tf_wptr <= tf_wptr + 12'd1;
 				tx_flen <= tx_flen + 12'd1;
 			end
 			t_addr <= t_addr + 32'd1;
 			t_rem <= t_rem - 15'd1;
-			if (t_addr[1:0] == 2'd3 || t_rem == 15'd1)
+			if (t_va && t_addr[8:0] == 9'h1ff && t_rem != 15'd1)
+				state <= S_PTE;
+			else if (t_addr[1:0] == 2'd3 || t_rem == 15'd1)
 				state <= S_TDATA;
 		end
 		S_TWB: begin
@@ -750,23 +795,23 @@ always @(posedge clk) begin
 				dma_addr <= tx_ptr;
 				dma_be <= 4'hf;
 				dma_wdata <= {16'h0000,
-					      tx_se | tx_le | (tx_fin & (tx_fc | tx_nclo[0])),
+					      tx_se | tx_le | tx_tn | (tx_fin & (tx_fc | tx_nclo[0])),
 					      1'b0, tx_se, tx_le,
 					      tx_nclo & {2{tx_fin}}, 1'b0, tx_fin & tx_fc,
-					      8'h00};
+					      5'd0, tx_tn, 2'b00};
 			end else if (dma_ack) begin
 				dma_req <= 1'b0;
 				dma_wr <= 1'b0;
 				tx_ptr <= tx_ptr + 30'd4;
 				state <= S_IDLE;
 				if (tx_setup) begin
-					if (!tx_se) begin
+					if (!tx_se && !td1[12]) begin
 						flt_valid <= 1'b1;
 						flt_hash <= td1[9];
+						flt_inv <= td1[10];
 					end
-					if (td1[8])
-						ti <= 1'b1;
-				end else if (tx_le) begin
+					ti_ic <= td1[8];
+				end else if (tx_le || tx_tn) begin
 					ti <= 1'b1;
 					ts <= PS_SUSP;
 				end else if (td1[9]) begin	// last segment
@@ -774,11 +819,11 @@ always @(posedge clk) begin
 					if (tx_flen != 12'd0 && !tx_fc) begin
 						txl_mem[txl_wptr[3:0]] <= {tx_ac, tx_flen};
 						txl_wptr <= txl_wptr + 5'd1;
+						txl_new <= 1'b1;
 						tf_fstart <= tf_wptr;
 					end else
 						tf_wptr <= tf_fstart;
-					if (td1[8])
-						ti <= 1'b1;
+					ti_ic <= td1[8];
 				end
 			end
 		end
@@ -831,18 +876,22 @@ always @(posedge clk) begin
 			end else if (dma_ack) begin
 				dma_req <= 1'b0;
 				if (state == S_RD1) begin
-					r_ca <= dma_rdata[31];
+					{r_ca, r_va, r_vt} <= dma_rdata[31:29];
 					state <= S_RD2;
 				end else if (state == S_RD2) begin
 					r_bs <= dma_rdata[30:16];
+					r_addr[8:0] <= dma_rdata[8:0];
 					state <= S_RD3;
 				end else begin
-					r_addr <= dma_rdata;
+					p_ptr <= dma_rdata[31:2];
+					p_rx <= 1'b1;
+					if (!r_va)
+						r_addr <= dma_rdata;
 					r_rem <= r_bs;
 					if (r_ca) begin
 						rx_ptr <= dma_rdata[31:2];
 						state <= S_IDLE;
-					end else if (!rx_in_frame && rxl_used == 5'd0) begin
+					end else if (!rx_in_frame && !rxl_rdy) begin
 						rx_check <= 1'b0;	// descriptor ready
 						state <= S_IDLE;
 					end else begin
@@ -851,11 +900,13 @@ always @(posedge clk) begin
 							r_first <= 1'b1;
 							r_abort <= 1'b0;
 							r_le <= 1'b0;
+							r_tn <= 1'b0;
+							r_bo <= 1'b0;
 							{f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
 							rxl_rptr <= rxl_rptr + 5'd1;
 						end
 						w_be <= 4'h0;
-						state <= S_RDATA;
+						state <= r_va ? S_PTE : S_RDATA;
 					end
 				end
 			end
@@ -886,7 +937,7 @@ always @(posedge clk) begin
 				dma_req <= 1'b0;
 				dma_wr <= 1'b0;
 				w_be <= 4'h0;
-				state <= S_RDATA;
+				state <= (r_va && r_addr[8:0] == 9'd0 && r_rem != 15'd0 && f_rem != 12'd0) ? S_PTE : S_RDATA;
 			end
 		end
 		S_RNEXT: begin
@@ -895,6 +946,7 @@ always @(posedge clk) begin
 				state <= S_RWB;
 			end else if (csr6_q[7]) begin		// no data chaining
 				r_lastseg <= 1'b1;
+				r_bo <= 1'b1;
 				state <= S_RSKIP;
 			end else begin
 				n_ptr <= rx_ptr + 30'd4;
@@ -942,21 +994,66 @@ always @(posedge clk) begin
 				if (r_lastseg) begin
 					rx_in_frame <= 1'b0;
 					ri <= 1'b1;
-					rx_check <= 1'b1;	// suspend now if the list is used up
+					rx_check <= 1'b1;
 					state <= S_IDLE;
 				end else
 					state <= S_RD0;
 			end
 		end
+
+		//---------------- buffer page ----------------
+		S_PTE: begin
+			if (!dma_req && p_vt) begin
+				dma_req <= 1'b1;
+				dma_wr <= 1'b0;
+				dma_addr <= p_ptr;
+				dma_be <= 4'hf;
+			end else if (!p_vt || dma_ack) begin
+				dma_req <= 1'b0;
+				p_ptr <= p_ptr + 30'd1;
+				if (p_vt && dma_rdata[31]) begin
+					if (p_rx)
+						r_addr[31:9] <= {2'b00, dma_rdata[20:0]};
+					else
+						t_addr[31:9] <= {2'b00, dma_rdata[20:0]};
+					state <= p_rx ? S_RDATA : S_TDATA;
+				end else if (p_rx) begin
+					r_tn <= 1'b1;
+					r_lastseg <= 1'b1;
+					state <= S_RSKIP;
+				end else begin
+					tx_tn <= 1'b1;
+					tx_in_frame <= 1'b0;
+					tf_wptr <= tf_fstart;
+					state <= S_TWB;
+				end
+			end
+		end
 		default: state <= S_IDLE;
 		endcase
+
+		if (dma_req && dma_ack && dma_err) begin
+			dma_req <= 1'b0;
+			dma_wr <= 1'b0;
+			state <= S_IDLE;
+			ts <= PS_STOP;
+			rs <= PS_STOP;
+			csr3_set <= 1'b0;
+			csr4_set <= 1'b0;
+			tx_in_frame <= 1'b0;
+			rx_in_frame <= 1'b0;
+			tf_wptr <= tf_fstart;
+			rf_rptr <= rf_rptr + f_rem;	// rest of its frame
+			f_rem <= 12'd0;
+			me <= 1'b1;
+		end
 	end
 end
 
 //--------------------------------------------------------------------
 // CSR read, interrupt
 //--------------------------------------------------------------------
-wire irq_sum = ti | ri | ru;
+wire irq_sum = ti | ri | ru | me;
 assign irq = csr6_q[30] & irq_sum;
 assign ivec = {csr0_iv, 2'b00};
 assign ipl = csr0_ip;
@@ -967,11 +1064,11 @@ always @(*) begin
 	4'd3:  rdata = csr3_q;
 	4'd4:  rdata = csr4_q;
 	4'd5:  rdata = {id_done, 1'b0, 4'b0000, ts, rs, 3'b111, om_q, 1'b1,
-			8'hff, 1'b0, 1'b0, 1'b0, 1'b0, ru, ri, ti, irq_sum};
+			8'hff, 1'b0, 1'b0, 1'b0, me, ru, ri, ti, irq_sum};
 	4'd6:  rdata = {1'b0, csr6_q} | CSR6_MBO;
 	4'd7:  rdata = csr7_q;
 	4'd9:  rdata = csr9_q;
-	4'd10: rdata = {11'd0, 5'd1, mfc};
+	4'd10: rdata = {11'd0, REV, mfc};
 	4'd11: rdata = csr11_q;
 	4'd12: rdata = csr12_q;
 	4'd13: rdata = {24'd0, csr13_q};
