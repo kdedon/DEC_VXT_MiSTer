@@ -273,7 +273,7 @@ wire [4:0]  rxl_used = rxl_wptr - rxl_rptr;
 reg         rxl_new;		// entry written in the last clock
 wire        rxl_rdy = (rxl_used != 5'd0) & ~rxl_new;
 
-// line input with a good FCS appended (the line's gap is 16 clocks)
+// line input with a good FCS appended; needs 4 idle clocks after rx_last
 reg         lr_act;
 reg  [2:0]  lr_inj;		// FCS bytes still to insert
 reg  [31:0] lr_crc;
@@ -526,6 +526,8 @@ wire        tx_fin = !tx_setup && !tx_le && !tx_tn && td1[9];
 // the FCS still to come does not fit into the time left
 wire        tx_wd_end = !tx_fc && (tx_wd[16:2] == 15'd0);
 
+// an answer with dma_err is taken only by the error block
+wire        dma_ok = dma_ack & ~dma_err;
 wire        csr3_we = csr_wr && id_done && !rst_pend && addr == 4'd3 && rs != PS_RUN;
 wire [15:0] tt_lim = wd_lim(csr9_q[15:0]);
 
@@ -723,7 +725,7 @@ always @(posedge clk) begin
 				dma_addr <= tx_ptr;
 				dma_be <= 4'hf;
 				tx_poll <= 1'b0;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				if (ti_ic)
 					ti <= 1'b1;
@@ -747,7 +749,7 @@ always @(posedge clk) begin
 				dma_addr <= tx_ptr + ((state == S_TD1) ? 30'd1 :
 						      (state == S_TD2) ? 30'd2 : 30'd3);
 				dma_be <= 4'hf;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				if (state == S_TD1) begin
 					td1 <= dma_rdata[31:16];
@@ -810,7 +812,7 @@ always @(posedge clk) begin
 				dma_wr <= 1'b0;
 				dma_addr <= t_addr[31:2];
 				dma_be <= 4'hf;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				t_word <= dma_rdata;
 				state <= S_TBYTE;
@@ -847,7 +849,7 @@ always @(posedge clk) begin
 					      tx_to, tx_se, tx_le,
 					      tx_nclo & {2{tx_fin}}, 1'b0, tx_fin & tx_fc,
 					      5'd0, tx_tn, 2'b00};
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				dma_wr <= 1'b0;
 				tx_ptr <= tx_ptr + 30'd4;
@@ -896,7 +898,7 @@ always @(posedge clk) begin
 			end else if (!dma_ack) begin
 				if (csr3_we)
 					rx_redo <= 1'b1;
-			end else begin
+			end else if (!dma_err) begin
 				dma_req <= 1'b0;
 				if (rx_redo || csr3_we) begin	// that of the old list
 					rx_poll <= 1'b1;
@@ -929,7 +931,7 @@ always @(posedge clk) begin
 				dma_addr <= rx_ptr + ((state == S_RD1) ? 30'd1 :
 						      (state == S_RD2) ? 30'd2 : 30'd3);
 				dma_be <= 4'hf;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				if (state == S_RD1) begin
 					{r_ca, r_va, r_vt} <= dma_rdata[31:29];
@@ -988,7 +990,7 @@ always @(posedge clk) begin
 				dma_addr <= w_addr;
 				dma_be <= w_be;
 				dma_wdata <= w_acc;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				dma_wr <= 1'b0;
 				w_be <= 4'h0;
@@ -1016,7 +1018,7 @@ always @(posedge clk) begin
 				dma_addr <= p_ptr + ((state == S_RN0) ? 30'd0 :
 						     (state == S_RN1) ? 30'd1 : 30'd3);
 				dma_be <= 4'hf;
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				if (state == S_RN0) begin
 					r_lastseg <= ~dma_rdata[31];
@@ -1041,7 +1043,7 @@ always @(posedge clk) begin
 				dma_addr <= rx_ptr;
 				dma_be <= 4'hf;
 				dma_wdata <= {1'b0, 1'b0, f_true, rdes0};
-			end else if (dma_ack) begin
+			end else if (dma_ok) begin
 				dma_req <= 1'b0;
 				dma_wr <= 1'b0;
 				rx_ptr <= rx_ptr + 30'd4;
@@ -1064,7 +1066,7 @@ always @(posedge clk) begin
 				dma_wr <= 1'b0;
 				dma_addr <= p_ptr;
 				dma_be <= 4'hf;
-			end else if (!p_vt || dma_ack) begin
+			end else if (!p_vt || dma_ok) begin
 				dma_req <= 1'b0;
 				p_ptr <= p_ptr + 30'd1;
 				if (p_vt && dma_rdata[31]) begin

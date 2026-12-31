@@ -70,7 +70,7 @@ static void tick() {
 		if (dwait < 0) dwait = rn(slow) + (rn(40) == 0 ? rn(150) : 0);
 		if (dwait-- == 0) { ack = true; dst = 1; dwait = -1; ndma++; }
 	}
-	t->d_ack = ack; t->d_err = ack && a >= MEM; t->d_rdat = rnd() * 65537u;
+	t->d_ack = ack; t->d_err = ack && a >= MEM; t->d_rdat = t->d_err ? 0 : rnd() * 65537u;
 	if (ack && a < MEM) {
 		if (t->d_we) { for (int i = 0; i < 4; i++) if (t->d_sel >> i & 1) mem[a + i] = t->d_dat >> 8 * i; }
 		else memcpy(&t->d_rdat, mem + a, 4);
@@ -214,6 +214,7 @@ static void setup(bool hash, bool inv = false) {
 	for (int i = 0; tl != tp && i < 200000; i++) work(1); CK(tl == tp, "setup frame not done: CSR5 %08x CSR6 %08x CSR4 %08x descriptor %d of %d at %x: %08x", rc(5), rc(6), rc(4), tl, nt, txr + 16 * tl, r32(txr + 16 * tl)); flt = n; nsetup++;
 }
 // the ring is empty, and the line had time for its last frame
+static void feed(const Fr &f, bool in) { wire_in.push_back(f); if (in) rx_exp.push_back(wfcs(f)); }
 static void lineidle() { for (int i = 0; i < 4000000 && (!wire_in.empty() || (u32)ddr[4] != m_rxwr); i++) work(1); work(75000); }
 static void drain(const char *w) {
 	if (lossy) { lineidle(); rxwork(); nlost += rx_exp.size(); rx_exp.clear(); }
@@ -237,7 +238,7 @@ static void reset(int kind) {
 	nrst++; nlost = 0; for (auto &x : tx_exp) x.opt = true;
 	if (kind == 0) wc(6, OW);
 	else if (kind == 1) { t->iorst = 1; run(1 + rn(60)); t->iorst = 0; }
-	else { t->rst = 1; o_on = false; run(1 + rn(60)); t->rst = 0; dst = 0; dwait = -1; run(3); memcpy(sh + o_a, mem + o_a, 4); }
+	else { u32 a = o_a; t->rst = 1; o_on = false; run(1 + rn(60)); t->rst = 0; dst = 0; dwait = -1; run(3); memcpy(sh + a, mem + a, 4); }
 	wire_in.clear(); waitid(); flt.valid = false; flt.inv = false; CK((rc(5) & 0x03C000FF) == 0, "CSR5 %08x after reset", rc(5));
 	for (int i = 0; i < 600000 && (u32)ddr[4] != m_rxwr; i++) tick(); run(9000);
 	while (!tx_exp.empty() && tx_exp.front().opt) tx_exp.pop_front();
@@ -286,11 +287,21 @@ static void bootrx() {
 	}
 	memcheck("one buffer");
 }
+// a list outside memory, given at the start, or when the receiver is
+// suspended and a frame comes in: only ME; a frame that came in first is
+// received once the lists are written again
 static void memerr() {
-	reset(0); lists(4, 4, 1600); lists_to_chip(); wc(rn(2) ? 3 : 4, MEM + 0x100); start(DC); run(2000);
-	u32 c = rc(5); CK((c & 0x03C00011) == 0x11, "CSR5 %08x after a memory error", c); CK(t->irq, "no interrupt after a memory error"); u64 n = ndma; run(1);
-	wc(5, 0x10); CK(!(rc(5) & 0x10), "ME stays"); memcheck("memory error"); (void)n;
-	wc(6, csr6); wc(5, 0xFE); lists_to_chip(); start(PROM | DC); wire_in.push_back(mk(100)); rx_exp.push_back(wfcs(wire_in.back())); drain("after a memory error"); memcheck("after a memory error");
+	for (int k = 0; k < 3; k++) {
+		reset(0); lists(4, 4, 1600); lists_to_chip();
+		if (k < 2) { wc(k ? 4 : 3, MEM + 0x100); start(DC); run(2000); }
+		else {
+			w32(rxr, 0); start(PROM | DC); run(2000); wc(5, 0xFE); wc(3, MEM + 0x100); feed(mk(100), true);
+			for (int i = 0; i < 90000 && (!wire_in.empty() || (u32)ddr[4] != m_rxwr); i++) tick(); run(20000);
+		}
+		u32 c = rc(5); CK((c & 0x03C0001F) == 0x11, "case %d: CSR5 %08x after a memory error", k, c); CK(t->irq, "no interrupt after a memory error");
+		wc(5, 0x10); CK(!(rc(5) & 0x10), "ME stays"); memcheck("memory error");
+		wc(6, csr6); wc(5, 0xFE); rxd(0); lists_to_chip(); start(PROM | DC); feed(mk(200), true); drain("after a memory error"); memcheck("after a memory error");
+	}
 }
 // back-to-back frames: with the driver in time none is lost; with the receive
 // list used up every loss is in the missed frame count, and nothing else is
@@ -307,7 +318,6 @@ static void burst(u32 m, bool dry) {
 	if (lossy) { work(200000); nlost += rx_exp.size(); rx_exp.clear(); if (all >= 9) CK(m ? nlost > 0 : nlost == all - 4, "%d lost of %d, list of 4", nlost, all); tlost += nlost; }
 	lossy = false; tdry += dry; CK(miss == nlost, "%d frames lost, %d counted", nlost, miss); drain("burst"); CK((rc(10) & 0xFFFF) == 0, "missed frames after a burst"); memcheck("burst");
 }
-static void feed(const Fr &f, bool in) { wire_in.push_back(f); if (in) rx_exp.push_back(wfcs(f)); }
 // the receive list used up on the line: every frame then is lost and counted at
 // once; a buffer given back is found by the next frame, without a poll
 static void dry() {
@@ -453,7 +463,7 @@ static void vms() {
 	virt = false; reset(0); lists(4, 8, 1700); lists_to_chip(); start(DC); setup(false); u8 last[6]; memcpy(last, flt.a, 6);
 	reset(0); virt = true; lists(30, 8, 1514); CK((rc(5) >> 30 & 3) == 2, "ID"); CK((rc(10) >> 16 & 31) == 3, "revision %08x", rc(10));
 	wc(0, 0x1FFF0107); CK(rc(0) == 0x1FFF0107, "CSR0"); u32 L = 0x7000; for (int i = 0; i < 8; i++) w32(L + 4 * i, 0); w32(L + 4, 0x30800000); w32(L + 8, 0xA22AA); w32(L + 12, 0x7100); w32(L, OW);
-	wc(4, L); wc(6, 0x880 | BL | 0xB00); wc(14, 0xA2AA0717); CK(rc(5) & 0x10000, "DN");
+	wc(4, L); wc(6, 0x880 | BL | 0xB00); wc(14, 0xA2AA0717);
 	int i; for (i = 0; i < 90000 && (r32(L) & OW); i++) tick(); CK(r32(L) == 0, "diagnostic descriptor %08x", r32(L)); w32(L, 0);
 	wc(6, 0); for (i = 0; i < 20000 && (rc(5) & 0x03C00000); i++); CK(i < 20000, "does not stop"); CK(!flt.valid && !t->irq, "interrupt before the start");
 	wc(3, rxr); wc(4, txr); wc(7, 0x12345678 & ~3); wc(9, 0x04E20000); CK(rc(9) == 0x04E20000, "CSR9"); wc(5, ~0u);

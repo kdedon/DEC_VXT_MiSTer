@@ -809,7 +809,7 @@ int main(int argc, char **argv) {
 		CHECK(!(rcsr(CSR5) & NICSR5_RU), "CSR3 at the look: RU from the old list");
 		Frame f = mkframe(enaddr, 200, 710);
 		rx_queue.push_back(f);
-		delay(3000);			// less than the suspended process's own re-look
+		delay(3000);
 		CHECK(!(rd16(D2 + 2) & OW), "CSR3 at the look: new list not used");
 		if (!(rd16(D2 + 2) & OW)) {
 			int len = rd16(D2 + 2);
