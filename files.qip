@@ -47,6 +47,7 @@ set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_io.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/vtnet/mstr_serial_ring.sv
 set_global_assignment -name VERILOG_FILE rtl/vxt/vxt_vtnet.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_core.v
+set_global_assignment -name VERILOG_FILE rtl/mister/net_mac.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_system.v
 set_global_assignment -name SYSTEMVERILOG_FILE dec_vax.sv
 set_global_assignment -name SDC_FILE dec_vax.sdc

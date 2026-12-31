@@ -5,7 +5,7 @@
 #   make -C sim vxt
 #   sim/obj_vxt/Vtb_vxt +rom=<vxt_rom_v1.5.bin> [+mem=0..7] [+gfx] [+test] ...
 # (options in sim/vxt/sys/tb_vxt.cpp)
-MISTER = vax_uart.v vax_kbd.v vax_msg.v vax_selftest.v \
+MISTER = vax_uart.v vax_kbd.v vax_msg.v vax_selftest.v net_mac.v \
          vax_sdram.v vax_cache.v vax_cpuport.v vax_core.v vax_system.v
 VXT = vxt_sysmap.v vxt_qsc.v vxt_ser.v vxt_kbd401.v vxt_dmouse.v vxt_sgec.v vxt_netring.v vxt_bt459.v vxt_vid_sync.v \
       vxt_video.v vxt_mfb.v vxt_trace.v vxt_lpt.v vxt_ddr_arb.v vxt_spx_mem.v vxt_spx_stub.v vxt_spx_engine.v vxt_spx_wlog.v vxt_spx.v vxt_io.v vxt_vtnet.v

@@ -346,41 +346,11 @@ module vax_system #(
 	// ----------------------------------------------- Ethernet address
 	// 08-00-2B and the low three bytes of the MAC Main reports while the
 	// ring is declared without one (02-4D and eth0's address; wlan0's own
-	// in wlan0 mode). The ROM and the OS read it, so it is fixed before
-	// the CPU first leaves reset. Main opens the ring only after it
-	// releases reset, seconds after power-up, so with the network on the
-	// CPU waits up to 3 s from that release, then uses 08-00-2B-00-00-00.
-	localparam [27:0] MAC_TMO = 3 * CLK_HZ;
+	// in wlan0 mode), fixed before the CPU first leaves reset.
 	wire        mm_ok;
 	wire [47:0] mm;
-	reg         mac_done;
-	reg  [23:0] mac_lo;
-	reg  [27:0] mac_wait;
-	initial begin mac_done = 1'b0; mac_lo = 24'd0; mac_wait = 28'd0; end
-	wire [47:0] niaddr = { 24'h08002B, mac_lo };
-	// word 5 may be left from an earlier core in DDR3: outside wlan0 mode
-	// only Main's own 02-4D address is taken, in wlan0 mode anything but
-	// an 08-00-2B guest address
-	wire        mm_new = mm_ok && (net_iface == 3'd3 ? mm[47:24] != 24'h08002B
-	                                                 : mm[47:32] == 16'h024D);
-
-	always @(posedge clk) begin
-		if (rst_mem) begin
-			mac_done <= 1'b0;
-			mac_lo <= 24'd0;
-			mac_wait <= 28'd0;
-		end else if (!mac_done) begin
-			if (net_iface != 3'd0 && mm_new) begin
-				mac_lo <= mm[23:0];
-				mac_done <= 1'b1;
-			end else if (!rst_pre) begin
-				if (net_iface == 3'd0 || mac_wait == MAC_TMO)
-					mac_done <= 1'b1;
-				else
-					mac_wait <= mac_wait + 28'd1;
-			end
-		end
-	end
+	wire        mac_done;
+	wire [47:0] niaddr;
 
 	// ------------------------------------------------------------ resets
 	// an NVR image read in under a running ROM replaces state it keeps there
@@ -389,6 +359,11 @@ module vax_system #(
 	wire nv_rest;
 	wire rst_pre = rst_mem | rst_sys | ~mem_ready | dma_en | ~rom_ok | nv_rest |
 	               ~(spx_ok | ~SPX_ROM_REQ[0]) | ~kbd_ok | (|fw_need);
+
+	net_mac #(.CLK_HZ(CLK_HZ)) net_mac (
+		.clk(clk), .rst(rst_mem), .run(~rst_pre), .hold(rst_sys), .iface(net_iface),
+		.main_mac_ok(mm_ok), .main_mac(mm), .mac(niaddr), .ok(mac_done)
+	);
 	reg  rst_cpu;
 	initial rst_cpu = 1'b1;
 	always @(posedge clk) begin

@@ -662,7 +662,7 @@ run:
 		uint64_t t = cycles - start;
 		static bool ea_shown = false;
 		if (!ea_shown && !R->tb_vxt__DOT__sys__DOT__rst_cpu) {
-			uint32_t lo = R->tb_vxt__DOT__sys__DOT__mac_lo;
+			uint32_t lo = R->tb_vxt__DOT__sys__DOT__niaddr & 0xFFFFFF;
 			printf("\n[%llu ms] CPU out of reset, Ethernet address 08-00-2B-%02X-%02X-%02X\n",
 			       (unsigned long long)(cycles / MS), lo >> 16, (lo >> 8) & 0xFF, lo & 0xFF);
 			ea_shown = true;
