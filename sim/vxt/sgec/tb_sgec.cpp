@@ -737,6 +737,135 @@ int main(int argc, char **argv) {
 		tx_cur.clear();
 	}
 
+	// reset while a frame is copied: ID comes after the reset is done, and a
+	// register written once ID is seen keeps its value
+	{
+		honor_room = true;
+		zeinit();
+		run(3000);
+		rx_queue.push_back(mkframe(enaddr, 1500, 700));
+		while (!rx_queue.empty()) tick();
+		delay(10);
+		wcsr(CSR6, NICSR6_RE);
+		int k = 0;
+		while (k < 20000 && !(rcsr(CSR5) & NICSR5_ID)) k++;
+		CHECK(k < 20000, "reset in frame: no ID");
+		wcsr(CSR3, ONEDESC);
+		uint32_t c3 = rcsr(CSR3);
+		CHECK(c3 == ONEDESC, "reset in frame: CSR3 %08x after ID, want %08x", c3, ONEDESC);
+		delay(8000);
+		rx_queue.clear(); rx_pos = 0;
+	}
+
+	// CSR3 written while the suspended receiver looks at its list
+	{
+		const uint32_t D2 = 0x1840;
+		honor_room = true;
+		zeinit();
+		run(3000);
+		memset(mem + ONEDESC, 0, 32);		// not owned
+		rx_stop_at(ONEDESC);
+		wait_csr5(NICSR5_RS, 0x00800000, true);
+		memset(mem + D2, 0, 32);
+		wr16(D2 + 10, 2046);
+		wr32(D2 + 12, RXBUF);
+		wr16(D2 + 2, OW);
+		wcsr(CSR5, rcsr(CSR5));
+		// the poll's descriptor read is under way when CSR3 is written
+		t->sel = 1; t->wr = 1; t->addr = CSR2 >> 2; t->be = 0xf; t->wdata = 1;
+		delay(4);
+		t->sel = 1; t->wr = 1; t->addr = CSR3 >> 2; t->be = 0xf; t->wdata = D2;
+		delay(4);
+		uint32_t c3 = rcsr(CSR3);
+		CHECK(c3 == D2, "CSR3 at the look: %08x, want %08x", c3, D2);
+		delay(200);
+		CHECK(!(rcsr(CSR5) & NICSR5_RU), "CSR3 at the look: RU from the old list");
+		Frame f = mkframe(enaddr, 200, 710);
+		rx_queue.push_back(f);
+		delay(3000);			// less than the suspended process's own re-look
+		CHECK(!(rd16(D2 + 2) & OW), "CSR3 at the look: new list not used");
+		if (!(rd16(D2 + 2) & OW)) {
+			int len = rd16(D2 + 2);
+			CHECK(same(Frame(mem + RXBUF, mem + RXBUF + len), fcs(f)), "CSR3 at the look: data (len %d)", len);
+		}
+		CHECK(rd32(ONEDESC) == 0, "CSR3 at the look: old descriptor written");
+		rx_queue.clear(); rx_pos = 0;
+	}
+
+	// RU each time the list is used up, also after a refill without a poll
+	{
+		honor_room = true;
+		zeinit();
+		run(3000);
+		rx_got.clear(); rx_got_rdes0.clear();
+		wcsr(CSR5, rcsr(CSR5));
+		for (int i = 0; i < RXDESCS + 1; i++) rx_queue.push_back(mkframe(enaddr, 60, 720 + i));
+		delay(10000);
+		uint32_t c5 = rcsr(CSR5);
+		CHECK(c5 & NICSR5_RU, "RU: not set at the first use-up, csr5 %08x", c5);
+		wcsr(CSR5, c5);
+		rxintr();			// buffers given back, no poll
+		CHECK(rx_got.size() == RXDESCS, "RU: %zu frames, want %d", rx_got.size(), RXDESCS);
+		for (int i = 0; i < RXDESCS - 1; i++) rx_queue.push_back(mkframe(enaddr, 60, 730 + i));
+		delay(20000);
+		c5 = rcsr(CSR5);
+		CHECK((c5 & NICSR5_RS) == 0x00800000, "RU: not suspended again, csr5 %08x", c5);
+		CHECK(c5 & NICSR5_RU, "RU: not set after the refill, csr5 %08x", c5);
+		wcsr(CSR5, c5);
+		rxintr();
+		CHECK(rx_got.size() == 2 * RXDESCS, "RU: %zu frames, want %d", rx_got.size(), 2 * RXDESCS);
+		rx_queue.clear(); rx_pos = 0;
+	}
+
+	// data chaining: next buffer through a chain descriptor; then no next buffer,
+	// directly and through the chain, so the frame ends in the first with LS and LE
+	{
+		const uint32_t D1 = 0x1800, DC = 0x1810, D2 = 0x1840, LE = 0x4000;
+		honor_room = true;
+		zeinit();
+		run(3000);
+		for (int pass = 0; pass < 3; pass++) {
+			memset(mem + D1, 0, 0x60);
+			wr16(D1 + 10, 256);
+			wr32(D1 + 12, RXBUF);
+			wr16(D1 + 2, OW);
+			if (pass != 1) {
+				wr16(DC + 2, OW);
+				mem[DC + 7] = RDES1_CA;
+				wr32(DC + 12, D2);
+				wr16(D2 + 10, 2046);
+				wr32(D2 + 12, RXBUF + 0x800);
+				wr16(D2 + 2, pass ? 0 : OW);
+			}
+			wcsr(CSR6, rcsr(CSR6) & ~NICSR6_SR);
+			wait_csr5(NICSR5_RS, 0, true);
+			wcsr(CSR6, rcsr(CSR6) & ~NICSR6_DC);
+			wcsr(CSR3, D1);
+			wcsr(CSR6, rcsr(CSR6) | NICSR6_SR);
+			Frame f = fcs(mkframe(enaddr, 600, 740 + pass));
+			rx_queue.push_back(mkframe(enaddr, 600, 740 + pass));
+			delay(10000);
+			uint16_t r0 = rd16(D1), o1 = rd16(D1 + 2);
+			if (pass == 0) {
+				uint16_t r2 = rd16(D2), o2 = rd16(D2 + 2);
+				CHECK(!(o1 & OW) && (r0 & (RDES0_FS | RDES0_LS | RDES0_ES)) == RDES0_FS,
+				      "chain: first rdes0 %04x %04x", r0, o1);
+				CHECK(!(o2 & OW) && (r2 & (RDES0_FS | RDES0_LS | RDES0_ES)) == RDES0_LS,
+				      "chain: second rdes0 %04x %04x", r2, o2);
+				Frame g(mem + RXBUF, mem + RXBUF + 256);
+				g.insert(g.end(), mem + RXBUF + 0x800, mem + RXBUF + 0x800 + f.size() - 256);
+				CHECK(same(g, f) && o2 == f.size(), "chain: data, length %u", o2);
+				CHECK(rd32(DC) == 0x80000000u, "chain: chain descriptor written %08x", rd32(DC));
+			} else {
+				CHECK(!(o1 & OW) && (r0 & (RDES0_FS | RDES0_LS | RDES0_ES | LE)) ==
+				      (RDES0_FS | RDES0_LS | RDES0_ES | LE), "no next buffer: rdes0 %04x %04x", r0, o1);
+				CHECK(rd32(DC) == (pass == 2 ? 0x80000000u : 0), "no next buffer: next descriptor written %08x", rd32(DC));
+				CHECK(rd32(D2) == 0, "no next buffer: buffer after the chain written %08x", rd32(D2));
+			}
+		}
+		rx_queue.clear(); rx_pos = 0;
+	}
+
 	printf("cycles %llu, irqs %d (TI %d, RI %d)\n", (unsigned long long)cyc, n_irq, n_ti, n_ri);
 	printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
 	delete t;

@@ -32,7 +32,9 @@
 // its data is in the FIFO; a frame is sent on the line after its last
 // descriptor is closed.  The receive FIFO holds frames while the receive
 // list is unavailable, and a suspended receive process re-polls the list
-// on its own when frames are waiting.
+// on its own when frames are waiting.  A frame that fills its buffer has
+// the next descriptor read before this one is closed; if that is not
+// owned, the frame ends here with RDES0<LE>.
 //
 // Single clock (clk), synchronous active-high reset.
 
@@ -84,7 +86,7 @@ localparam [4:0]
 	S_TDEC  = 5'd5,  S_TDATA = 5'd6, S_TBYTE = 5'd7, S_TWB = 5'd8,
 	S_RD0   = 5'd9,  S_RD1 = 5'd10, S_RD2 = 5'd11, S_RD3 = 5'd12,
 	S_RDATA = 5'd13, S_RWR = 5'd14, S_RNEXT = 5'd15, S_RSKIP = 5'd16,
-	S_RWB   = 5'd17;
+	S_RWB   = 5'd17, S_RN0 = 5'd18, S_RN1 = 5'd19, S_RN3 = 5'd20;
 
 localparam [11:0] FRAME_CAP = 12'd2048;	// bytes stored per frame
 // Shorter frames are dropped.  The chip's limit is 64 bytes, but frames
@@ -413,6 +415,7 @@ reg  [7:0]  csr13_q;
 reg         csr3_set, csr4_set;
 reg         ti, ri, ru;
 reg         tx_poll, rx_poll, ru_arm, rx_check;
+reg         rx_redo;		// CSR3 written while the descriptor is read
 reg  [11:0] repoll_cnt;
 reg  [31:2] tx_ptr, rx_ptr;
 
@@ -433,6 +436,8 @@ reg  [14:0] r_bs;
 reg  [31:0] r_addr;
 reg  [14:0] r_rem;		// room left in buffer
 reg         rx_in_frame, r_first, r_lastseg, r_abort;
+reg         r_le;		// no next buffer: the frame ends here
+reg  [31:2] n_ptr;		// next descriptor
 reg  [13:0] f_true;
 reg  [11:0] f_rem;		// bytes left in the FIFO for this frame
 reg         f_ce, f_ft;
@@ -462,7 +467,8 @@ assign rf_rptr_d = rf_rptr + {12'd0, rx_pop} + (rx_skip ? {1'b0, f_rem} : 13'd0)
 
 wire        tl_err = (f_true > 14'd1518);
 wire        ce_err = r_lastseg & f_ce;
-wire [15:0] rdes0 = {tl_err | (r_lastseg & r_abort) | ce_err, r_lastseg & r_abort,
+wire        le_err = r_lastseg & (r_abort | r_le);
+wire [15:0] rdes0 = {tl_err | le_err | ce_err, le_err,
 		     f_dt, 1'b0, 1'b0, r_first, r_lastseg, tl_err,
 		     1'b0, f_ft, 3'd0, ce_err, 1'b0};
 
@@ -474,6 +480,7 @@ wire        tx_fin = !tx_setup && !tx_le && td1[9];
 // no frame under way on any path: the operating mode can change
 wire        line_idle = !ri_act && !lr_act && !lr_fcs && !rx_valid && !dr_act && txl_used == 5'd0;
 wire        om_ok = (om_q == csr6_q[9:8]);
+wire        csr3_we = csr_wr && id_done && !rst_pend && addr == 4'd3 && rs != PS_RUN;
 
 always @(posedge clk) begin
 	if (reset) begin
@@ -502,6 +509,7 @@ always @(posedge clk) begin
 		rx_poll <= 1'b0;
 		ru_arm <= 1'b0;
 		rx_check <= 1'b0;
+		rx_redo <= 1'b0;
 		repoll_cnt <= 12'd0;
 		flt_valid <= 1'b0;
 		flt_hash <= 1'b0;
@@ -534,7 +542,7 @@ always @(posedge clk) begin
 			tf_wptr <= tf_fstart;	// drop an unfinished frame
 	end else begin
 		rf_rptr <= rf_rptr_d;
-		if (!id_done) begin
+		if (!id_done && !rst_pend) begin
 			id_cnt <= id_cnt + 6'd1;
 			if (id_cnt == 6'd63)
 				id_done <= 1'b1;
@@ -556,7 +564,7 @@ always @(posedge clk) begin
 				rx_poll <= 1'b1;
 			end
 			4'd2: rx_poll <= 1'b1;
-			4'd3: if (rs != PS_RUN) begin
+			4'd3: if (csr3_we) begin
 				csr3_q <= (csr3_q & ~bemask) | (wdata & bemask);
 				rx_ptr <= (csr3_q[31:2] & ~bemask[31:2]) | (wdata[31:2] & bemask[31:2]);
 				csr3_set <= 1'b1;
@@ -620,19 +628,13 @@ always @(posedge clk) begin
 				rs <= PS_RUN;
 				rx_check <= 1'b1;
 				ru_arm <= 1'b1;
-			end else if (rs == PS_SUSP && (rx_poll || repoll_cnt == 12'hfff)) begin
-				rs <= PS_RUN;
-				rx_check <= 1'b1;
-				if (rx_poll)
-					ru_arm <= 1'b1;
-				rx_poll <= 1'b0;
-				repoll_cnt <= 12'd0;
 			end
 
-			// work selection
+			// work selection; a suspended process stays so while it looks
 			if (!rst_pend) begin
-				if (rs == PS_RUN && (sr || rx_in_frame) &&
-				    (rx_check || rx_in_frame || rxl_used != 5'd0))
+				if ((rs == PS_RUN && (sr || rx_in_frame) &&
+				     (rx_check || rx_in_frame || rxl_used != 5'd0)) ||
+				    (rs == PS_SUSP && sr && (rx_poll || repoll_cnt == 12'hfff)))
 					state <= S_RD0;
 				else if (ts == PS_RUN && (st || tx_in_frame) &&
 					 (tx_in_frame || tx_space))
@@ -788,10 +790,18 @@ always @(posedge clk) begin
 				dma_wr <= 1'b0;
 				dma_addr <= rx_ptr;
 				dma_be <= 4'hf;
+				if (rx_poll)
+					ru_arm <= 1'b1;
 				rx_poll <= 1'b0;
-			end else if (dma_ack) begin
+				rx_redo <= csr3_we;
+			end else if (!dma_ack) begin
+				if (csr3_we)
+					rx_redo <= 1'b1;
+			end else begin
 				dma_req <= 1'b0;
-				if (!dma_rdata[31]) begin
+				if (rx_redo || csr3_we)		// read from the old list
+					state <= S_RD0;
+				else if (!dma_rdata[31]) begin
 					rs <= PS_SUSP;
 					repoll_cnt <= 12'd0;
 					if (ru_arm) begin
@@ -804,8 +814,11 @@ always @(posedge clk) begin
 						state <= S_RSKIP;
 					end else
 						state <= S_IDLE;
-				end else
+				end else begin
+					rs <= PS_RUN;
+					ru_arm <= 1'b1;
 					state <= S_RD1;
+				end
 			end
 		end
 		S_RD1, S_RD2, S_RD3: begin
@@ -837,6 +850,7 @@ always @(posedge clk) begin
 							rx_in_frame <= 1'b1;
 							r_first <= 1'b1;
 							r_abort <= 1'b0;
+							r_le <= 1'b0;
 							{f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
 							rxl_rptr <= rxl_rptr + 5'd1;
 						end
@@ -883,8 +897,30 @@ always @(posedge clk) begin
 				r_lastseg <= 1'b1;
 				state <= S_RSKIP;
 			end else begin
-				r_lastseg <= 1'b0;
-				state <= S_RWB;
+				n_ptr <= rx_ptr + 30'd4;
+				state <= S_RN0;
+			end
+		end
+		// is there a next buffer? If not, the frame ends in this one
+		S_RN0, S_RN1, S_RN3: begin
+			if (!dma_req) begin
+				dma_req <= 1'b1;
+				dma_wr <= 1'b0;
+				dma_addr <= n_ptr + ((state == S_RN0) ? 30'd0 :
+						     (state == S_RN1) ? 30'd1 : 30'd3);
+				dma_be <= 4'hf;
+			end else if (dma_ack) begin
+				dma_req <= 1'b0;
+				if (state == S_RN0) begin
+					r_lastseg <= ~dma_rdata[31];
+					r_le <= ~dma_rdata[31];
+					state <= dma_rdata[31] ? S_RN1 : S_RSKIP;
+				end else if (state == S_RN1)
+					state <= dma_rdata[31] ? S_RN3 : S_RWB;
+				else begin			// chain
+					n_ptr <= dma_rdata[31:2];
+					state <= S_RN0;
+				end
 			end
 		end
 		S_RSKIP: begin
