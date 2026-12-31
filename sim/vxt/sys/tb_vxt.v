@@ -15,6 +15,7 @@ module tb_vxt (
 	input  [26:0] ioctl_addr,
 	input   [7:0] ioctl_dout,
 	output        ioctl_wait,
+	output        cpu_held,
 
 	input   [2:0] mem_opt,
 	input   [1:0] disp_opt,
@@ -82,7 +83,7 @@ module tb_vxt (
 		.clk(clk), .rst_mem(rst_mem), .rst_sys(rst_sys),
 		.ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
 		.ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
-		.ioctl_wait(ioctl_wait),
+		.ioctl_wait(ioctl_wait), .cpu_held(cpu_held),
 		.mem_opt(mem_opt), .disp_opt(disp_opt), .gfx_opt(gfx_opt), .spx_speed(spx_speed),
 		.gfx_console(gfx_console),
 		.full_test(full_test), .halt_osd(halt_osd), .nvr_save(1'b0), .nvr_autosave(1'b0),

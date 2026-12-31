@@ -42,7 +42,7 @@ sudo python3 infoserver/infoserver.py --if eth0 --kit KIT --pagedir PAGES
 ```
 
 On the MiSTer, copy `infoserver/`, `mister/` and the kit there, load the
-core with OSD **Network** = `tap0`, then run as root:
+core with OSD **Network interface** = `tap0`, then run as root:
 
 ```
 python3 infoserver/infoserver.py --if tap0 --ip --kit KIT --pagedir PAGES

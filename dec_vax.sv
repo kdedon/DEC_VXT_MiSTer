@@ -82,41 +82,48 @@ localparam [0:0] SPX_GREY = 1'b0;
 
 localparam CONF_STR = {
 	"VXT2000;NET;",
+	"O[3:1],Memory,18 MB,16 MB,12 MB,8 MB,4 MB,2 MB,6 MB,10 MB;",
 	"-;",
+	"SC0,NVR,NVRAM;",
 	"FS1,ROMBIN,Load ROM;",
 	"D0F2,ROMBIN,Load SPX ROM;",
 	"F3,ROMBIN,Load Keyboard ROM;",
+	"O[10:8],Network interface,Off,eth0,eth1,wlan0,tap0,macvlan;",
+	"-;",
+	"P2,System;",
+	"P2T[11],Save NVR;",
+	"P2O[27],NVR autosave,Off,On;",
+	"P2-;",
+	"P2O[7],Self-test,Banner only,Full;",
+	"H1P2-;",
+	"H1P2O[16],Power-on SDRAM test,On,Off;",
+	"H1P2O[19:17],SDRAM read phase,Calibrated,Force 0,Force 1,Force 2,Force 3;",
+	"H1P2O[21:20],Fault finding,Off,Cache off,TB off,Both off;",
+	"H1P2O[22],Debug trace,Off,On;",
+	"P3,Serial ports;",
+	"D2P3O[28],Serial port,UART,Network;",
+	"D2P3O[30:29],Net lines,Raw,Raw+TCP,Dial-out,Answer;",
+	"P4,Audio & Video;",
+	"D0P4O[24:23],Graphics,Mono (built-in),SPX colour,SPX greyscale;",
+	"D0P4O[26:25],SPX speed,20 MHz (VXT),25 MHz (LCSPX),Full;",
+	"P4O[5:4],Display,1024x768,1280x1024,1024x864 (mono);",
+	"P4-;",
+	"P4O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P4O[15:14],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"P4O[31],Keyboard LEDs,Off,On;",
 	"P1,BIOS;",
 	"P1FC4,E35,Firmware Low (23-249E8);",
 	"P1FC5,E36,Firmware High (23-250E8);",
-	"SC0,NVR,NVR Image;",
-	"T[11],Save NVR;",
-	"O[27],NVR Autosave,Off,On;",
-	"-;",
-	"O[3:1],Memory,18 MB,16 MB,12 MB,8 MB,4 MB,2 MB,6 MB,10 MB;",
-	"D0O[24:23],Graphics,Mono (built-in),SPX colour,SPX greyscale;",
-	"D0O[26:25],SPX speed,20 MHz (VXT),25 MHz (LCSPX),Full;",
-	"O[5:4],Display,1024x768,1280x1024,1024x864 (mono);",
-	"O[7],Self-test,Banner only,Full;",
-	"O[31],Keyboard LEDs,Off,On;",
-	"O[10:8],Network,Off,eth0,eth1,wlan0,tap0,macvlan;",
-	"D2O[28],Serial port,UART,Network;",
-	"D2O[30:29],Net lines,Raw,Raw+TCP,Dial-out,Answer;",
-	"-;",
-	"O[122:121],Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"O[15:14],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-	"H1-;",
-	"H1O[16],Power-on SDRAM Test,On,Off;",
-	"H1O[19:17],SDRAM Read Phase,Calibrated,Force 0,Force 1,Force 2,Force 3;",
-	"H1O[21:20],Fault Finding,Off,Cache off,TB off,Both off;",
-	"H1O[22],Debug Trace,Off,On;",
-	"-;",
-	"T[12],Halt;",
-	"T[0],Reset;",
-	"R[0],Reset and close OSD;",
+	"T[12],HALT;",
+	"HFR[0],Reset;",
+	"hFR[0],Apply and reset;",
 	"v,2;",
 	"V,v",`BUILD_DATE
 };
+
+// O bits the guest reads only while the ROM starts: memory, display,
+// self-test, graphics. A change shows "Apply and reset" until the next reset.
+localparam [127:0] RESET_MASK = (128'h7 << 1) | (128'h3 << 4) | (128'h1 << 7) | (128'h3 << 23);
 
 wire         forced_scandoubler;
 wire   [1:0] buttons;
@@ -141,7 +148,9 @@ wire         img_mounted;
 wire         img_readonly;
 wire  [63:0] img_size;
 wire         vtnet_present;
+wire         cpu_held;
 wire   [3:0] kbd_leds;      // LK401 lights: Hold, Lock, Compose, Wait
+wire         opt_pending;   // a reset-only option changed
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(1)) hps_io
 (
@@ -155,7 +164,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(1)) hps_io
 	.buttons(buttons),
 	.status(status),
 	.direct_video(direct_video),
-	.status_menumask({13'd0, ~vtnet_present, RELEASE, SPX_GREY}),	// bit 0 greys D0, bit 1 hides H1, bit 2 greys D2
+	.status_menumask({opt_pending, 12'd0, ~vtnet_present, RELEASE, SPX_GREY}),	// bit 0 greys D0, bit 1 hides H1, bit 2 greys D2, bit 15 picks the Reset row
 
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
@@ -237,6 +246,11 @@ reg rst_sys = 1;
 always @(posedge clk_sys)
 	rst_sys <= RESET | status[0] | buttons[1];
 
+// options are taken while the CPU is held in reset
+osd_apply #(.MASK(RESET_MASK)) osd_apply (
+	.clk(clk_sys), .take(cpu_held), .status(status), .pending(opt_pending)
+);
+
 // the OSD "trigger" bits arrive as a level that flips; make them pulses
 reg hl_go = 0, hl_d = 0, sv_go = 0, sv_d = 0;
 always @(posedge clk_sys) begin
@@ -317,6 +331,7 @@ vax_system #(.CLK_HZ(50000000), .CON_BAUD(9600), .CACHEIDX(`CACHEIDX), .SPX_ROM_
 	.vtnet_sel      (status[28]),
 	.vtnet_mode     (status[30:29]),
 	.vtnet_present  (vtnet_present),
+	.cpu_held       (cpu_held),
 	.kbd_es         (1'b0),
 	.selftest_en    (RELEASE ? 1'b1 : ~status[16]),
 	.rdphase_sel    (RELEASE ? 3'd0 : status[19:17]),
@@ -415,5 +430,22 @@ assign AUDIO_R = audio;
 // DISK: the CPU running
 assign LED_USER = led;
 assign LED_DISK = 0;
+
+endmodule
+
+// pending: a RESET_MASK bit differs from its value at the last take
+module osd_apply #(parameter [127:0] MASK = 128'd0)
+(
+	input  wire         clk,
+	input  wire         take,
+	input  wire [127:0] status,
+	output reg          pending
+);
+
+reg [127:0] applied = 128'd0;
+always @(posedge clk) begin
+	if (take) applied <= status & MASK;
+	pending <= ~take & ((status & MASK) != applied);
+end
 
 endmodule

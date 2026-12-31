@@ -9,6 +9,10 @@
 //       [+fwlo=<23-249E8.e35>] [+fwhi=<23-250E8.e36>] [+fwexp=FILE [+fwheld]]
 //   (+rom=- sends no boot ROM)
 //
+// +osdtake (with +kbdrom): once the CPU runs, loads the keyboard ROM again,
+// which must not hold the CPU, then mounts an NVR image, which must hold it
+// and release it; prints OSDTAKE PASS/FAIL.
+//
 // +type: typed on channel A (with a CR) at the first ">>>" (prompt
 // detection then rearms). +net: enables the network ring and plays Main's
 // side of it in DDRAM, serving MOP loads from DIR through mopsrv.py (each
@@ -385,6 +389,67 @@ static std::vector<uint8_t> read_file(const char *fn) {
 	return v;
 }
 
+// cpu_held is when the OSD takes the options read at start
+static int osdtake(const std::vector<uint8_t> &kb) {
+	uint64_t dl = 0, held = 0;
+	auto step = [&] {
+		tick();
+		if (tb->ioctl_download) dl++;
+		if (tb->cpu_held) held++;
+	};
+	auto fail = [](const char *s) { printf("OSDTAKE FAIL: %s\n", s); return 1; };
+	for (int i = 0; tb->cpu_held; i++) {
+		if (i == 2500000) return fail("CPU still held 50 ms after the downloads");
+		tick();
+	}
+	for (int i = 0; i < 50000; i++) tick();
+	if (tb->cpu_held) return fail("CPU did not stay running");
+
+	tb->ioctl_index = 3;
+	tb->ioctl_download = 1;
+	for (int i = 0; i < 4; i++) step();
+	for (size_t i = 0; i < kb.size(); i++) {
+		for (int w = 0; tb->ioctl_wait; w++) {
+			if (w == 2500000) return fail("keyboard ROM download stuck");
+			step();
+		}
+		tb->ioctl_addr = i;
+		tb->ioctl_dout = kb[i];
+		tb->ioctl_wr = 1; step();
+		tb->ioctl_wr = 0; step();
+	}
+	step();
+	tb->ioctl_download = 0;
+	for (int i = 0; i < 50000; i++) step();
+	printf("keyboard ROM again (index 3, %zu bytes): download high %llu clocks, CPU held %llu\n",
+	       kb.size(), (unsigned long long)dl, (unsigned long long)held);
+	printf("  (taking options on any download would have taken them here)\n");
+	if (!dl) return fail("no download seen");
+	if (held) return fail("the keyboard ROM download held the CPU");
+
+	tb->nv_mounted = 1; tick(); tb->nv_mounted = 0;
+	for (int i = 0; !tb->cpu_held; i++) {
+		if (i == 100) return fail("the NVR mount did not hold the CPU");
+		tick();
+	}
+	int blocks = 0;
+	for (int i = 0; tb->cpu_held; i++) {
+		if (i == 100000) return fail("CPU still held after the NVR mount");
+		if (tb->nv_rd && !tb->nv_ack) {
+			tb->nv_ack = 1;
+			for (int k = 0; k < 512; k++) { tb->nv_buff_addr = k; tb->nv_buff_wr = 1; tick(); }
+			tb->nv_buff_wr = 0; tick();
+			tb->nv_ack = 0;
+			blocks++;
+		}
+		tick();
+	}
+	printf("NVR mount: CPU held, %d blocks read, released\n", blocks);
+	if (blocks != 16) return fail("image not read in full");
+	printf("OSDTAKE PASS\n");
+	return 0;
+}
+
 static void download(int idx, const std::vector<uint8_t> &d) {
 	for (int i = 0; i < 16; i++) tick();
 	tb->ioctl_index = idx;
@@ -609,6 +674,12 @@ int main(int argc, char **argv) {
 	}
 	tb->rst_sys = 0;
 	fflush(stdout);
+	if (plus("osdtake")) {
+		if (!plus("kbdrom")) { printf("OSDTAKE FAIL: needs +kbdrom\n"); return 1; }
+		int r = osdtake(read_file(plus("kbdrom")));
+		tb->final();
+		return r;
+	}
 	if (plus("fwexp")) {
 		std::vector<uint8_t> exp = read_file(plus("fwexp"));
 		bool held = plus("fwheld") != nullptr;

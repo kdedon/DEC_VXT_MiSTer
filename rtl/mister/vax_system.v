@@ -66,6 +66,7 @@ module vax_system #(
 	input             vtnet_sel,    // serial port on vt-netd
 	input       [1:0] vtnet_mode,   // 0 raw, 1 raw + TCP, 2 dial-out, 3 answer
 	output            vtnet_present,
+	output            cpu_held,     // CPU in reset: options read at start take effect
 	input             kbd_es,
 	input             selftest_en,
 	input       [2:0] rdphase_sel,  // 0 = calibrated, 1..4 = force phase 0..3
@@ -369,6 +370,7 @@ module vax_system #(
 	always @(posedge clk) begin
 		rst_cpu  <= rst_pre | ~mac_done;
 	end
+	assign cpu_held = rst_cpu;
 
 	// video mode changes reset the scan-out
 	reg [1:0] vmode_q;

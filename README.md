@@ -38,7 +38,7 @@ the MiSTer to the VXT.
   The analog VGA output gets the same short line (0.84 us blanking).
   `direct_video=1` gives the real raster; it needs an HDMI-to-VGA adapter
   and has not been tried on hardware yet.
-  OSD **Scale** picks normal or integer scaling.
+  OSD **Audio & Video** > **Scale** picks normal or integer scaling.
   Sync is separate H and V; `composite_sync=1` in `MiSTer.ini` puts
   composite sync on H.
   With `vrr_mode` the HDMI output follows these rates.
@@ -54,9 +54,10 @@ the MiSTer to the VXT.
   from the MiSTer's own address. `eth1` and `macvlan` are untested.
 - The Ethernet address is 08-00-2B and the last three bytes of the
   MiSTer's own address (eth0's, or wlan0's), so each unit differs. It is
-  set at core load: with **Network** on, the CPU waits up to 3 s for Main
-  to report it. Without it (**Network** = Off at load, or no answer) it is
-  08-00-2B-00-00-00 until **Network** is on and Reset is used.
+  set at core load: with **Network interface** on, the CPU waits up to 3 s for
+  Main to report it. Without it (**Network interface** = Off at load, or no
+  answer) it is 08-00-2B-00-00-00 until **Network interface** is on and Reset
+  is used.
 
 ## Requirements
 
@@ -106,7 +107,7 @@ The LK401 keyboard runs its own 4 KB 8051 ROM (DEC part `23-LK401`,
 ROM**.
 
 The LK401's Lock, Compose and Hold Screen lights show on the USB
-keyboard's Caps, Num and Scroll Lock. OSD **Keyboard LEDs** also draws all
+keyboard's Caps, Num and Scroll Lock. OSD **Audio & Video** > **Keyboard LEDs** also draws all
 four, Wait included, in the bottom-right corner of the screen.
 
 ### SPX settings
@@ -124,12 +125,12 @@ The NVR holds the terminal's settings in an 8 KB image.
   `saves/VXT2000/<ROM name>.sav`. If it does not exist, the core creates it
   with the ROM's defaults.
 - `releases/vxt2000.nvr` holds the same defaults. Mount it, or a copy,
-  with OSD **NVR Image**; the core mounts it again at the next start.
+  with OSD **NVRAM**; the core mounts it again at the next start.
 - `scripts/vxtnvr.py` builds images with other settings, such as a MOP
   load name, and decodes existing ones.
 
-Settings are written back with OSD **Save NVR**, when the OSD opens after a
-change, or, with **NVR Autosave** on, 2 s after the last change. Mounting
+Settings are written back with OSD **System** > **Save NVR**, when the OSD opens after a
+change, or, with **NVR autosave** on, 2 s after the last change. Mounting
 an image after the CPU has started restarts the terminal, as replacing the
 NVR chip would. An MGL that lists an image puts it after the boot ROM,
 whose load mounts the save, and before the SPX and keyboard ROMs.
@@ -156,7 +157,7 @@ it: the MiSTer is 10.0.9.1, the terminal 10.0.9.2.
 1. Start the server: OSD **Scripts** > `vxtboot`. Running it again stops
    it; the log is `/tmp/vxtboot.log`. To start it at every MiSTer boot,
    add `/media/fat/Scripts/vxtboot.sh` to `/media/fat/linux/user-startup.sh`.
-2. Load the core, set **Network** to `tap0`, and reset.
+2. Load the core, set **Network interface** to `tap0`, and reset.
 
 The server waits for `tap0` and keeps running across core loads. It
 answers MOP, BOOTP, RARP and TFTP. By hand, as root:
@@ -176,7 +177,7 @@ DISPLAY=localhost:10 xclock
 
 These connections come from 10.0.9.1. Allow them in the Terminal Manager:
 **Customize** > **Security...**, **Connections Allowed** = `All`, OK. Keep
-it across reloads with OSD **Save NVR** or **NVR Autosave**.
+it across reloads with OSD **System** > **Save NVR** or **NVR autosave**.
 
 ### On the LAN (`eth0`)
 
@@ -196,7 +197,7 @@ sudo python3 vxtboot.py --dir vxt --if eth0 --lan 192.168.1.10 \
 
 BOOTP and RARP answer only the listed terminals, so the router's DHCP
 clients are not affected. One server boots any number of MiSTers or real
-VXTs. Set **Network** to `eth0` and
+VXTs. Set **Network interface** to `eth0` and
 reset. X clients anywhere on the LAN use `DISPLAY=192.168.1.81:0`, with
 **Connections Allowed** = `All` or their host listed.
 
@@ -221,7 +222,7 @@ On the MiSTer (`tap0`):
    `VXT_VER_021.DAT`.
 3. OSD **Scripts** > `vxtinfo` (instead of `vxtboot`; running either one
    stops the other). Page files and settings go to `games/VXT2000/pages/`.
-4. Load the core, **Network** = `tap0`, reset.
+4. Load the core, **Network interface** = `tap0`, reset.
 
 `vxtinfo.sh` creates each terminal's settings file and lets it save
 without the VXT configuration manager. On a LAN, run `infoserver.py` on a
@@ -268,7 +269,7 @@ host that answers), then **Start**. **Save** adds it to the Create menu;
 The VXT serial port is on the MiSTer UART at 9600 baud, 8N1
 (`/dev/ttyS1`).
 
-With `vt-netd` running on the MiSTer, OSD **Serial port** = `Network` moves
+With `vt-netd` running on the MiSTer, OSD **Serial ports** > **Serial port** = `Network` moves
 it from the UART to the network (port label `vxt0`); **Net lines** picks
 `Raw`, a pty (`/run/mister-serial/vxt0`), `Raw+TCP`, the pty plus raw TCP,
 `Dial-out`, a Hayes modem, or `Answer`, a telnet login on TCP 2300. Both items stay greyed until
@@ -281,7 +282,7 @@ it from the UART to the network (port label `vxt0`); **Net lines** picks
    ROM" and runs host-based (no paging).
 3. The X desktop with the Terminal Manager. Start a DECterm from it.
 
-**Halt** (OSD) stops the CPU at the ROM `>>>` prompt.
+**HALT** (OSD) stops the CPU at the ROM `>>>` prompt.
 
 ## Keyboard
 
@@ -312,23 +313,30 @@ font path, in Terminal Manager **Customize** or from an X client, to
 
 | Option | Values (default first) | Effect |
 |---|---|---|
+| Memory | 18 MB, 16, 12, 8, 4, 2, 6, 10 MB | RAM size; network boot needs 10 MB or more |
+| NVRAM | | Mounts the 8 KB NVR image |
 | Load ROM | | Loads the 256 KB boot ROM |
 | Load SPX ROM | | Loads the 128 KB SPX option ROM |
 | Load Keyboard ROM | | Loads the 4 KB LK401 ROM |
-| NVR Image | | Mounts the 8 KB NVR image |
-| Save NVR | | Writes the NVR image now |
-| NVR Autosave | Off, On | Writes the NVR image 2 s after the last change |
-| Memory | 18 MB, 16, 12, 8, 4, 2, 6, 10 MB | RAM size; network boot needs 10 MB or more |
-| Graphics | Mono (built-in), SPX colour, SPX greyscale | Frame buffer; SPX needs the SPX ROM |
-| SPX speed | 20 MHz (VXT), 25 MHz (LCSPX), Full | SPX drawing engine clock |
-| Display | 1024x768, 1280x1024, 1024x864 | Resolution; 1024x864 is mono only |
-| Self-test | Banner only, Full | Power-on self-test depth |
-| Serial port | UART, Network | Where the VXT serial port goes; greyed out until vt-netd answers |
-| Net lines | Raw, Raw+TCP, Dial-out, Answer | vt-netd service for the serial port: pty, pty + TCP, Hayes modem, telnet |
-| Network | Off, eth0, eth1, wlan0, tap0, macvlan | Host interface for the Ethernet; tap0 and eth0 tested |
-| Aspect Ratio | Original, Full Screen, [ARC1], [ARC2] | |
-| Halt | | Stops the CPU at the `>>>` prompt |
+| Network interface | Off, eth0, eth1, wlan0, tap0, macvlan | Host interface for the Ethernet; tap0 and eth0 tested |
+| System > Save NVR | | Writes the NVR image now |
+| System > NVR autosave | Off, On | Writes the NVR image 2 s after the last change |
+| System > Self-test | Banner only, Full | Power-on self-test depth |
+| Serial ports > Serial port | UART, Network | Where the VXT serial port goes; greyed out until vt-netd answers |
+| Serial ports > Net lines | Raw, Raw+TCP, Dial-out, Answer | vt-netd service for the serial port: pty, pty + TCP, Hayes modem, telnet |
+| Audio & Video > Graphics | Mono (built-in), SPX colour, SPX greyscale | Frame buffer; SPX needs the SPX ROM |
+| Audio & Video > SPX speed | 20 MHz (VXT), 25 MHz (LCSPX), Full | SPX drawing engine clock |
+| Audio & Video > Display | 1024x768, 1280x1024, 1024x864 | Resolution; 1024x864 is mono only |
+| Audio & Video > Aspect ratio | Original, Full Screen, [ARC1], [ARC2] | |
+| Audio & Video > Scale | Normal, V-Integer, Narrower HV-Integer, Wider HV-Integer | |
+| Audio & Video > Keyboard LEDs | Off, On | Draws the LK401 lights on screen |
+| BIOS > Firmware Low/High | | Loads one EPROM of the boot ROM |
+| HALT | | Stops the CPU at the `>>>` prompt |
 | Reset | | Resets the core |
+
+Memory, Display, Self-test and Graphics take effect at reset: after a
+change the Reset row reads **Apply and reset**. Changing a setting and
+changing it back clears the marker.
 
 Release builds hide the debug options (SDRAM test, SDRAM read phase,
 fault finding, debug trace) and always run the power-on SDRAM test.
