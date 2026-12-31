@@ -50,6 +50,7 @@ B = [
  ('CSR9 zero after a reset', G, "csr9_q <= CSR9_INIT;", "csr9_q <= 32'd0;"),
  ('ID before the reset is done', G, "if (!id_done && !rst_pend)", "if (!id_done)"),
  ('line at the clock rate', R, "BYTE_CYCLES = 6'd40", "BYTE_CYCLES = 6'd1"),
+ ('ring buffer loaded while its frame streams out', R, "live && rx_pend && rx_idle && rx_room", "live && rx_pend && rx_room"),
  ('memory error not reported', G, "			me <= 1'b1;\n", ""),
  ('processes run on after a memory error', G, "			ts <= PS_STOP;\n			rs <= PS_STOP;\n			csr3_set", "			csr3_set"),
  ('ME raises no interrupt', G, "ti | ri | ru | me | rw | tw;", "ti | ri | ru | rw | tw;"),

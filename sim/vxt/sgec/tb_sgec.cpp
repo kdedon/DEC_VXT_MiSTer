@@ -40,6 +40,8 @@ static int rx_gap;
 static bool honor_room;		// start a frame only with rx_room, as vxt_netring does
 static bool force_line;		// one byte every clock, rx_room ignored
 static bool guard;		// DMA writes only to the rings and RX buffers
+static bool runts;		// frames under 60 bytes not padded, as after a collision
+static size_t rx_len(const Frame &f) { return (runts || f.size() >= 60) ? f.size() : 60; }
 static bool dma_wr_ok(uint32_t a);
 
 static void tick() {
@@ -69,8 +71,8 @@ static void tick() {
 		else if (honor_room || force_line || rnd() % 3 != 0) {
 			Frame &f = rx_queue.front();
 			t->rx_valid = 1;
-			t->rx_data = f[rx_pos];
-			t->rx_last = rx_pos + 1 == f.size();
+			t->rx_data = rx_pos < f.size() ? f[rx_pos] : 0;
+			t->rx_last = rx_pos + 1 == rx_len(f);
 		}
 	}
 	t->clk = 0; t->eval();
@@ -86,7 +88,7 @@ static void tick() {
 		if (txl) { tx_seen.push_back(tx_cur); tx_cur.clear(); }
 	}
 	if (rxv) {
-		if (++rx_pos == rx_queue.front().size()) {
+		if (++rx_pos == rx_len(rx_queue.front())) {
 			rx_queue.pop_front(); rx_pos = 0; rx_gap = (honor_room || force_line) ? 16 : 3 + rnd() % 20;
 		}
 	}
@@ -119,6 +121,7 @@ enum {
 	NICSR6_RE = 0x80000000, NICSR6_IE = 0x40000000, NICSR6_BL_8 = 0x10000000,
 	NICSR6_ST = 0x800, NICSR6_SR = 0x400, NICSR6_OM_ILBK = 0x100, NICSR6_DC = 0x80,
 	NICSR6_AF = 6, AF_PROM = 2, NICSR6_FC = 0x40, NICSR6_OM = 0x300, NICSR6_OM_ELBK = 0x200,
+	NICSR6_PB = 8, RDES0_RF = 0x800,
 	OW = 0x8000, RDES0_ES = 0x8000, RDES0_DT = 0x3000, RDES0_FS = 0x200, RDES0_LS = 0x100,
 	RDES1_CA = 0x80,
 	TDES1_CA = 0x8000, TDES1_DT_SETUP = 0x2000, TDES1_FS = 0x400, TDES1_LS = 0x200,
@@ -369,7 +372,7 @@ int main(int argc, char **argv) {
 	if (rx_got.size() == 3) {
 		CHECK(same(rx_got[0], fcs(r1)), "r1 mismatch");
 		CHECK(same(rx_got[1], fcs(r3)), "r3 mismatch");
-		CHECK(same(rx_got[2], fcs(r4, false)), "r4 mismatch");
+		CHECK(same(rx_got[2], fcs(r4)), "r4 mismatch");
 		for (auto d : rx_got_rdes0)
 			CHECK((d & (RDES0_FS | RDES0_LS | RDES0_ES | RDES0_DT)) == (RDES0_FS | RDES0_LS),
 			      "rdes0 %04x", d);
@@ -496,7 +499,7 @@ int main(int argc, char **argv) {
 		run(20000);
 		CHECK(rx_got.size() == 2, "hash rx frames: %zu", rx_got.size());
 		if (rx_got.size() == 2) {
-			CHECK(same(rx_got[0], fcs(r4, false)), "hash r4 mismatch");
+			CHECK(same(rx_got[0], fcs(r4)), "hash r4 mismatch");
 			CHECK(same(rx_got[1], fcs(r1, false)), "hash r1 mismatch");
 		}
 	}
@@ -663,16 +666,35 @@ int main(int argc, char **argv) {
 			rx_queue.push_back(f);
 			if (k != 16) want.push_back(fcs(f));
 		}
-		{	// shortest frame kept, at one byte a clock: entry 16 decided in time
-			uint8_t a[6] = { 0x09, 0x00, 0x2b, 0x00, 0x01, 15 };
-			Frame f = mkframe(a, 20, 520);
-			rx_queue.push_back(f); want.push_back(fcs(f, false));
-		}
 		run(20000);
 		size_t ok = 0;
 		for (size_t k = 0; k < rx_got.size() && k < want.size(); k++) ok += same(rx_got[k], want[k]);
 		CHECK(rx_got.size() == want.size() && ok == want.size(), "16 filter entries: %zu frames, %zu right, of %zu",
 		      rx_got.size(), ok, want.size());
+		{	// shortest runt kept with CSR6<PB>, at one byte a clock: entry 16 decided in time
+			rx_got.clear(); rx_got_rdes0.clear();
+			runts = true;
+			wcsr(CSR6, rcsr(CSR6) | NICSR6_PB);
+			uint8_t a[6] = { 0x09, 0x00, 0x2b, 0x00, 0x01, 15 };
+			Frame f = mkframe(a, 20, 520), g = mkframe(a, 19, 521);
+			rx_queue.push_back(f); rx_queue.push_back(g);
+			run(20000);
+			CHECK(rx_got.size() == 1 && same(rx_got[0], fcs(f, false)), "PB: %zu frames, want the 24-byte one", rx_got.size());
+			if (rx_got.size() == 1)
+				CHECK((rx_got_rdes0[0] & (RDES0_ES | RDES0_RF | RDES0_LS)) == (RDES0_ES | RDES0_RF | RDES0_LS),
+				      "PB: rdes0 %04x, want ES and RF", rx_got_rdes0[0]);
+			wcsr(CSR6, rcsr(CSR6) & ~NICSR6_PB);
+			rx_got.clear(); rx_got_rdes0.clear();
+			rcsr(CSR10);
+			rx_queue.push_back(f);
+			rx_queue.push_back(mkframe(a, 59, 522));
+			Frame h = mkframe(a, 60, 523);
+			rx_queue.push_back(h);
+			run(20000);
+			CHECK(rx_got.size() == 1 && same(rx_got[0], fcs(h)), "runts: %zu frames kept, want only the 64-byte one", rx_got.size());
+			CHECK((rcsr(CSR10) & 0xffff) == 0, "runts counted as missed");
+			runts = false;
+		}
 		CHECK((rcsr(CSR10) & 0xffff) == 0, "filter: missed frames");
 	}
 

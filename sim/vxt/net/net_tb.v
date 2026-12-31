@@ -1,6 +1,7 @@
 // Bench top: the Ethernet block behind the DMA arbiter, another device on
 // slot 0. bad: a RAM entry was used that was read while, or in the clock
-// after, it was written; bit 7: a DMA request dropped before its answer.
+// after, it was written; bit 6: the ring's buffer written while a frame
+// streams out of it; bit 7: a DMA request dropped before its answer.
 `default_nettype none
 module net_tb (
 	input  wire        clk, rst_pwr, rst, iorst,
@@ -57,22 +58,22 @@ module net_tb (
 	// w: written now, at wa; hit(ra): that entry now or a clock ago
 	reg        h2, held;
 	reg  [6:0] w1, q;
-	reg [11:0] a0, a1, a2, a3, a4, a5, a6;
+	reg [11:0] a0, a1, a2, a3, a4, a5;
 	wire       wl = u.sgec.state == 5'd8 && u.sgec.dma_ack && !u.sgec.tx_setup && !u.sgec.tx_le && u.sgec.td1[9];
 	wire       wr = u.sgec.ri_end && u.sgec.ri_accept;
 	wire [6:0] w = {u.ring.rxb_we, u.ring.txb_we, u.sgec.flt_we, wr, wl, u.sgec.rf_we, u.sgec.tf_we};
 	wire [11:0] r0 = {1'b0, u.sgec.tf_rptr_d[10:0]}, r1 = {1'b0, u.sgec.rf_rptr_d[10:0]}, r2 = {8'd0, u.sgec.txl_rptr[3:0]}, r3 = {8'd0, u.sgec.rxl_rptr[3:0]},
-	            r4 = {8'd0, u.sgec.cmp_idx}, r5 = {4'd0, u.ring.txb_ra}, r6 = {4'd0, u.ring.rs_j[10:3]};
+	            r4 = {8'd0, u.sgec.cmp_idx}, r5 = {4'd0, u.ring.txb_ra};
 	wire [11:0] n0 = {1'b0, u.sgec.tf_wptr[10:0]}, n1 = {1'b0, u.sgec.rf_wptr[10:0]}, n2 = {8'd0, u.sgec.txl_wptr[3:0]}, n3 = {8'd0, u.sgec.rxl_wptr[3:0]},
-	            n4 = {8'd0, u.sgec.flt_waddr}, n5 = {4'd0, u.ring.cap_cnt[10:3]}, n6 = {4'd0, u.ring.k};
-	wire [6:0] h = {w[6] && n6 == r6 || w1[6] && a6 == r6, w[5] && n5 == r5 || w1[5] && a5 == r5, w[4] && n4 == r4 || w1[4] && a4 == r4,
+	            n4 = {8'd0, u.sgec.flt_waddr}, n5 = {4'd0, u.ring.cap_cnt[10:3]};
+	wire [6:0] h = {w[6] && (u.ring.rs_act || u.ring.s1_v), w[5] && n5 == r5 || w1[5] && a5 == r5, w[4] && n4 == r4 || w1[4] && a4 == r4,
 	                w[3] && n3 == r3 || w1[3] && a3 == r3, w[2] && n2 == r2 || w1[2] && a2 == r2, w[1] && n1 == r1 || w1[1] && a1 == r1,
 	                w[0] && n0 == r0 || w1[0] && a0 == r0};
 	always @(posedge clk) begin
 		w1 <= w; q <= h;
 		held <= s_stb && !m_ack[1] && !rst;
 		bad[7] <= held && !s_stb && !rst;
-		a0 <= n0; a1 <= n1; a2 <= n2; a3 <= n3; a4 <= n4; a5 <= n5; a6 <= n6;
+		a0 <= n0; a1 <= n1; a2 <= n2; a3 <= n3; a4 <= n4; a5 <= n5;
 		bad[0] <= q[0] && u.sgec.dr_xfer && u.sgec.dr_data_ph;
 		bad[1] <= q[1] && u.sgec.rx_pop;
 		h2 <= h[2] && !u.sgec.dr_act;
@@ -80,7 +81,7 @@ module net_tb (
 		bad[3] <= h[3] && (u.sgec.state == 5'd12 && !u.sgec.r_ca || u.sgec.state == 5'd9 && !u.sgec.dma_rdata[31]) && u.sgec.dma_ack && !u.sgec.rx_in_frame && u.sgec.rxl_rdy;
 		bad[4] <= q[4] && u.sgec.cmp_v && u.sgec.rs == 2'd1;
 		bad[5] <= q[5] && u.ring.state == 4'd5 && u.ring.acc;
-		bad[6] <= q[6] && u.ring.s1_v && u.ring.rs_len > 11'd19;
+		bad[6] <= q[6];
 	end
 endmodule
 `default_nettype wire

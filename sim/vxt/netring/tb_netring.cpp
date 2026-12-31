@@ -229,6 +229,7 @@ int main(int argc, char **argv)
 		int len = (i % 7 == 0) ? 1536 : 1 + rnd() % 1536;
 		Frame f = mkframe(len, 100 + i);
 		to_guest.push_back(f);
+		if (f.size() < 60) f.resize(60, 0);	// as a sender pads it
 		rx_ref.push_back(f);
 	}
 	for (int i = 0; i < 400000 && (!tx_q.empty() || from_guest.size() < tx_ref.size() || rx_seen.size() < rx_ref.size()); i++) tick();

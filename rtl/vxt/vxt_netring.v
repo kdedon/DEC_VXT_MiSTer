@@ -26,9 +26,10 @@
 // frames while not declared, are dropped.  RX: once rx_room shows the
 // receiver can take a whole frame, the length, then the frame
 // is burst-read into the buffer, rx_rd is advanced, and the bytes go to
-// the SGEC at the line's 10 Mbit/s, then a gap for FCS, preamble and the
-// 9.6 us between frames: what a burst leaves of the receive list is then
-// that of a real line.  Frames with a length outside 1-1536 are skipped.
+// the SGEC at the line's 10 Mbit/s, a short one padded with zeros to 60
+// bytes as its sender would, then a gap for FCS, preamble and the 9.6 us
+// between frames: what a burst leaves of the receive list is then that of
+// a real line.  Frames with a length outside 1-1536 are skipped.
 //
 // One clock: DDRAM_CLK must be clk.  Synchronous active-high reset; the
 // DDR sequencer takes it at its next idle state, so no burst is cut.
@@ -168,12 +169,12 @@ end
 // streamer position, length, inter-frame gap; one stage
 // matching the buffer's read latency.
 reg         rs_act;
-reg  [10:0] rs_j, rs_len;
+reg  [10:0] rs_j, rs_len, rs_dlen;
 reg  [4:0]  rs_gap;
 reg  [5:0]  rs_div;
 wire        rs_tick = (rs_div == 6'd0);
 reg  [63:0] rxq;
-reg         s1_v, s1_last;
+reg         s1_v, s1_last, s1_pad;
 reg  [2:0]  s1_sel;
 reg  [10:0] rx_len;
 
@@ -200,7 +201,8 @@ always @(posedge clk) begin
 		if (rx_go) begin
 			rs_act <= 1'b1;
 			rs_j <= 11'd0;
-			rs_len <= rx_len;
+			rs_len <= (rx_len < 11'd60) ? 11'd60 : rx_len;
+			rs_dlen <= rx_len;
 		end else if (rs_act && rs_tick) begin
 			rs_j <= rs_j + 11'd1;
 			if (rs_j == rs_len - 11'd1) begin
@@ -211,10 +213,11 @@ always @(posedge clk) begin
 			rs_gap <= rs_gap - 5'd1;
 		s1_v <= rs_act & rs_tick;
 		s1_sel <= rs_j[2:0];
+		s1_pad <= (rs_j >= rs_dlen);
 		s1_last <= rs_act & rs_tick & (rs_j == rs_len - 11'd1);
 		rx_valid <= s1_v;
 		rx_last <= s1_v & s1_last;
-		rx_data <= rxq[{s1_sel, 3'b000} +: 8];
+		rx_data <= s1_pad ? 8'h00 : rxq[{s1_sel, 3'b000} +: 8];
 	end
 end
 

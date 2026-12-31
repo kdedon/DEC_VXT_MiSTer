@@ -116,7 +116,9 @@ localparam [4:0]
 	S_RN0   = 5'd19, S_RN1 = 5'd20, S_RN3 = 5'd21;
 
 localparam [11:0] FRAME_CAP = 12'd2048;	// bytes stored per frame
-localparam [13:0] RUNT_LEN  = 14'd24;	// shorter frames are dropped
+localparam [13:0] RUNT_LEN  = 14'd64;	// shorter: a runt, kept only with CSR6<PB>
+// the filter's answer is final 17 clocks after byte 5: the shortest runt kept
+localparam [13:0] CMP_LEN   = 14'd24;
 localparam [31:0] CSR6_MBO  = 32'h01e7f000;
 localparam [30:0] CSR6_INIT = 31'h02000000;	// burst limit 1
 localparam [31:0] CSR9_INIT = 32'h04e204e2;	// 2 ms each
@@ -264,8 +266,8 @@ wire [11:0] rf_rptr_d;
 reg  [7:0]  rf_q;
 wire        rf_we;
 
-// queue entry: {cut off, ce, dt[1:0], ft, true length[13:0], stored length[11:0]}
-reg  [30:0] rxl_mem [0:15];
+// queue entry: {runt, cut off, ce, dt[1:0], ft, true length[13:0], stored length[11:0]}
+reg  [31:0] rxl_mem [0:15];
 reg  [4:0]  rxl_wptr, rxl_rptr;
 wire [4:0]  rxl_used = rxl_wptr - rxl_rptr;
 reg         rxl_new;		// entry written in the last clock
@@ -335,10 +337,12 @@ wire        ri_pass = (csr6_q[2:1] == 2'b01) |
 		      ((csr6_q[2:1] == 2'b10) & ri_mcast) |
 		      (ri_match ^ (flt_inv & ~hp & (csr6_q[2:1] == 2'b00)));
 wire        ri_lost = (ri_act & ri_ovf) | ri_ovf_now | (rxl_used[4]);
-wire        ri_accept = ~ri_drop_n & ~ri_lost & (ri_len >= RUNT_LEN) & ri_pass;
+wire        ri_runt = (ri_len < RUNT_LEN);
+wire        ri_size = ~ri_runt | (csr6_q[3] & (ri_len >= CMP_LEN));
+wire        ri_accept = ~ri_drop_n & ~ri_lost & ri_size & ri_pass;
 wire [11:0] ri_stored = (ri_len > {2'b00, FRAME_CAP}) ? FRAME_CAP : ri_len[11:0];
 wire [31:0] ri_crc_n = crc8(ri_act ? ri_crc : 32'hFFFFFFFF, in_d);
-wire        ri_miss = ri_end & ~ri_drop_n & ri_lost & ri_pass & (ri_len >= RUNT_LEN);
+wire        ri_miss = ri_end & ~ri_drop_n & ri_lost & ri_pass & ri_size;
 
 always @(posedge clk) begin
 	if (rf_we)
@@ -426,7 +430,7 @@ always @(posedge clk) begin
 				ri_drop <= 1'b1;	// the rest of it
 			if (ri_end) begin
 				if (ri_accept) begin
-					rxl_mem[rxl_wptr[3:0]] <= {ri_wd, ri_crc_n != CRC_RESIDUE,
+					rxl_mem[rxl_wptr[3:0]] <= {ri_runt, ri_wd, ri_crc_n != CRC_RESIDUE,
 						om_q & {2{lb_any}},
 						(ri_tl > 16'd1500), ri_len, ri_stored};
 					rxl_wptr <= rxl_wptr + 5'd1;
@@ -476,7 +480,7 @@ reg  [14:0] r_rem;		// room left in buffer
 reg         rx_in_frame, r_first, r_lastseg, r_le, r_tn, r_bo;
 reg  [13:0] f_true;
 reg  [11:0] f_rem;		// bytes left in the FIFO for this frame
-reg         f_wd, f_ce, f_ft;
+reg         f_rf, f_wd, f_ce, f_ft;
 reg  [1:0]  f_dt;
 reg  [31:0] w_acc;
 reg  [3:0]  w_be;
@@ -510,8 +514,9 @@ assign rf_rptr_d = rf_rptr + {11'd0, rx_pop} + (rx_skip ? f_rem : 12'd0);
 wire        tl_err = (f_true > 14'd1518);
 wire        ce_err = r_lastseg & f_ce;
 wire        le_err = r_lastseg & (r_le | f_wd);
-wire [15:0] rdes0 = {tl_err | le_err | ce_err | r_tn, le_err,
-		     f_dt, 1'b0, r_bo, r_first, r_lastseg, tl_err,
+wire        rf_err = r_lastseg & f_rf;
+wire [15:0] rdes0 = {tl_err | le_err | ce_err | r_tn | rf_err, le_err,
+		     f_dt, rf_err, r_bo, r_first, r_lastseg, tl_err,
 		     1'b0, f_ft, 1'b0, r_tn, 1'b0, ce_err, 1'b0};
 
 // transmit status of a frame's last descriptor
@@ -903,7 +908,7 @@ always @(posedge clk) begin
 						ru_arm <= 1'b0;
 					end
 					if (rxl_rdy) begin	// no buffer for this frame
-						{f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
+						{f_rf, f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
 						rxl_rptr <= rxl_rptr + 5'd1;
 						rx_drop <= 1'b1;
 						state <= S_RSKIP;
@@ -952,7 +957,7 @@ always @(posedge clk) begin
 							r_le <= 1'b0;
 							r_tn <= 1'b0;
 							r_bo <= 1'b0;
-							{f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
+							{f_rf, f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
 							rxl_rptr <= rxl_rptr + 5'd1;
 						end
 						w_be <= 4'h0;

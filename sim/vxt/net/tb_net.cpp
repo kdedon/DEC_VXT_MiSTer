@@ -108,6 +108,8 @@ enum { VA = 1u << 30, RVT = 1u << 29, TVT = 1u << 23, IE = 1u << 30, BL = 8u << 
 // ------------------------------------------------ frames
 static u32 crcn(const u8 *p, size_t n) { u32 c = ~0u; while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c & 1 ? c >> 1 ^ 0xEDB88320 : c >> 1; } return c; }
 static Fr fcs(Fr f) { u32 c = ~crcn(f.data(), f.size()); for (int k = 0; k < 4; k++) f.push_back(c >> 8 * k); return f; }
+// a frame from the ring as the SGEC gets it: padded to 60 bytes, its FCS
+static Fr wfcs(Fr f) { if (f.size() < 60) f.resize(60, 0); return fcs(f); }
 struct Filt { bool valid, hash, inv, prom, allm; u8 a[128]; } flt;
 static bool passes(const Fr &f) {
 	if (flt.prom || (flt.allm && (f[0] & 1))) return true;
@@ -276,8 +278,8 @@ static void intrs() {
 static void bootrx() {
 	reset(0); lists(1, 2, 1600); w32(rxr + 16, 0); w32(rxr + 20, 0); w32(rxr + 28, 0); w32(rxr, 0); lists_to_chip(); start(DC | PROM);
 	for (int i = 0; i < 12; i++) {
-		if (rn(2)) run(rn(9000)); wc(5, 0xFE); w32(rxr, OW); if (rn(2)) wire_in.push_back(mk(60 + rn(900))), rx_exp.push_back(fcs(wire_in.back())); wc(3, rxr); wc(1, 1);
-		if (rx_exp.empty()) wire_in.push_back(mk(60 + rn(900))), rx_exp.push_back(fcs(wire_in.back()));
+		if (rn(2)) run(rn(9000)); wc(5, 0xFE); w32(rxr, OW); if (rn(2)) wire_in.push_back(mk(60 + rn(900))), rx_exp.push_back(wfcs(wire_in.back())); wc(3, rxr); wc(1, 1);
+		if (rx_exp.empty()) wire_in.push_back(mk(60 + rn(900))), rx_exp.push_back(wfcs(wire_in.back()));
 		int k; for (k = 0; k < 90000 && (r32(rxr) & OW); k++) tick(); CK(k < 90000, "one-buffer receive: frame %d not there", i); if (k == 90000) return;
 		Fr f = rx_exp.front(); rx_exp.pop_front(); u32 w = f.size() << 16 | 0x300 | ((f[12] << 8 | f[13]) > 1500) << 5; CK(r32(rxr) == w, "RDES0 %08x want %08x", r32(rxr), w);
 		CK(!memcmp(mem + rba[0], f.data(), f.size()), "one-buffer receive: data"); memcpy(sh + rba[0], f.data(), f.size()); memcpy(sh + rxr, &w, 4); run(400); CK((rc(5) & 0x00C00008) == 0x00800008, "list used up: CSR5 %08x", rc(5));
@@ -288,7 +290,7 @@ static void memerr() {
 	reset(0); lists(4, 4, 1600); lists_to_chip(); wc(rn(2) ? 3 : 4, MEM + 0x100); start(DC); run(2000);
 	u32 c = rc(5); CK((c & 0x03C00011) == 0x11, "CSR5 %08x after a memory error", c); CK(t->irq, "no interrupt after a memory error"); u64 n = ndma; run(1);
 	wc(5, 0x10); CK(!(rc(5) & 0x10), "ME stays"); memcheck("memory error"); (void)n;
-	wc(6, csr6); wc(5, 0xFE); lists_to_chip(); start(PROM | DC); wire_in.push_back(mk(100)); rx_exp.push_back(fcs(wire_in.back())); drain("after a memory error"); memcheck("after a memory error");
+	wc(6, csr6); wc(5, 0xFE); lists_to_chip(); start(PROM | DC); wire_in.push_back(mk(100)); rx_exp.push_back(wfcs(wire_in.back())); drain("after a memory error"); memcheck("after a memory error");
 }
 // back-to-back frames: with the driver in time none is lost; with the receive
 // list used up every loss is in the missed frame count, and nothing else is
@@ -297,7 +299,7 @@ static void burst(u32 m, bool dry) {
 	reset(0); lists(dry ? 4 : 30, 41, 1700); lists_to_chip(); start(DC | m); setup(false); rc(10); wc(5, 0xFE); int n = 9 + rn(4); nlost = 0; lossy = dry;
 	for (int i = 0; i < n; i++) {
 		if (m) send(mk(rn(3) ? 1514 : flen()));
-		else { Fr f = mk(rn(3) ? 1514 : flen()); if (f.size() >= 20 && passes(f)) rx_exp.push_back(fcs(f)); wire_in.push_back(f); }
+		else { Fr f = mk(rn(3) ? 1514 : flen()); if (passes(f)) rx_exp.push_back(wfcs(f)); wire_in.push_back(f); }
 	}
 	int all = rx_exp.size(); for (int i = 0; i < 2000 && ((rc(5) >> 24 & 3) != 2 || !wire_in.empty() || (u32)ddr[4] != m_rxwr); i++) run(1000); run(75000); u32 c = rc(5);
 	if (dry && all > 4) CK((c & 9) == 9 && (c >> 22 & 3) == 2, "list used up: CSR5 %08x", c);
@@ -305,7 +307,7 @@ static void burst(u32 m, bool dry) {
 	if (lossy) { work(200000); nlost += rx_exp.size(); rx_exp.clear(); if (all >= 9) CK(m ? nlost > 0 : nlost == all - 4, "%d lost of %d, list of 4", nlost, all); tlost += nlost; }
 	lossy = false; tdry += dry; CK(miss == nlost, "%d frames lost, %d counted", nlost, miss); drain("burst"); CK((rc(10) & 0xFFFF) == 0, "missed frames after a burst"); memcheck("burst");
 }
-static void feed(const Fr &f, bool in) { wire_in.push_back(f); if (in) rx_exp.push_back(fcs(f)); }
+static void feed(const Fr &f, bool in) { wire_in.push_back(f); if (in) rx_exp.push_back(wfcs(f)); }
 // the receive list used up on the line: every frame then is lost and counted at
 // once; a buffer given back is found by the next frame, without a poll
 static void dry() {
@@ -394,7 +396,7 @@ static void wdog() {
 	// receive: 8 bytes of preamble, the frame, its FCS
 	for (int k = 0; k < 24; k++) {
 		static const int L[] = {45, 46, 200, 700, 1, 44, 0, 1250}; int rt = L[k & 7], lim = 2 * (rt && rt < 45 ? 45 : rt) - 8, n = rt == 0 || rt == 1250 ? 1536 : lim - 4 + (k >> 3) - 1 + (k >> 3 == 2 ? rn(700) : 0); if (n > 1536) n = 1536;
-		reset(0); lists(4, 8, 1700); wc(9, rt << 16); lists_to_chip(); start(DC | PROM); run(2000); Fr f = mk(n), F = fcs(f); wire_in.push_back(f); for (int i = 0; i < 90000 && (r32(rxr) & OW); i++) tick();
+		reset(0); lists(4, 8, 1700); wc(9, rt << 16); lists_to_chip(); start(DC | PROM); run(2000); Fr f = mk(n), F = wfcs(f); wire_in.push_back(f); for (int i = 0; i < 90000 && (r32(rxr) & OW); i++) tick();
 		bool cut = rt && n + 4 > lim; u32 c, d = r32(rxr); run(300); c = rc(5); int got = cut ? lim : n + 4; nwd += cut;
 		CK((d & 0xD300) == (cut ? 0xC300 : got > 1518 ? 0x8300 : 0x300), "RT %d, %d bytes: RDES0 %08x", rt, n, d); CK((c & 0x00C0007D) == (cut ? 0x00400025u : 0x00400005u), "RT %d, %d bytes: CSR5 %08x", rt, n, c); CK((d >> 16) == got, "length %d want %d", d >> 16, got);
 		CK(!memcmp(mem + rba[0], &F[0], got), "watchdog: data"); for (int i = got; i < got + 8; i++) CK(mem[rba[0] + i] == sh[rba[0] + i], "written after the end"); wc(5, 0x20); CK(!(rc(5) & 0x60), "RW stays");
@@ -443,7 +445,7 @@ static void badpte() {
 		bad = 0; int po0 = rpo[0]; Fr g = fcs(mk(1000)); wire_in.push_back(Fr(g.begin(), g.end() - 4)); for (int i = 0; i < 60000 && (r32(rxr) & OW); i++) tick();
 		u32 w = g.size() << 16 | 0x8308 | ((g[12] << 8 | g[13]) > 1500) << 5; CK(r32(rxr) == w, "RDES0 %08x want %08x, PTE not valid", r32(rxr), w); memcpy(sh + rxr, &w, 4);
 		if (!(k & 1)) for (int i = 0; i < 512 - po0; i++) sh[rxpa(0, i)] = g[i];
-		run(100); wc(5, 0xFE); rxd(0); rp = 1; Fr h = mk(500); rx_exp.push_back(fcs(h)); wire_in.push_back(h); drain("receive after TN"); memcheck("TN"); (void)bad;
+		run(100); wc(5, 0xFE); rxd(0); rp = 1; Fr h = mk(500); rx_exp.push_back(wfcs(h)); wire_in.push_back(h); drain("receive after TN"); memcheck("TN"); (void)bad;
 	}
 }
 // the order in which VMS starts the chip
@@ -460,11 +462,11 @@ static void vms() {
 	wc(6, csr6 | ST | SR); { Fr f(100, 0xFF); memcpy(&f[0], last, 6); wire_in.push_back(f); } run(12000); CK(wire_in.empty() && r32(rxr) & OW, "frame passes without a setup frame");
 	wc(6, csr6 | ST); for (i = 0; i < 20000 && (rc(5) & 0x00C00000); i++); setup(false);
 	CK((rc(5) & 0x00C60000) == 0, "CSR5 %08x: receive runs, or mode not normal", rc(5)); wc(6, rc(6) | IE | ST | SR);
-	for (i = 0; i < 40; i++) { if (rn(2)) send(mk(flen())); else { Fr f = mk(20 + rn(1495)); if (passes(f)) rx_exp.push_back(fcs(f)); wire_in.push_back(f); } if (rn(3) == 0) wc(2, 1); work(rn(3000)); }
+	for (i = 0; i < 40; i++) { if (rn(2)) send(mk(flen())); else { Fr f = mk(20 + rn(1495)); if (passes(f)) rx_exp.push_back(wfcs(f)); wire_in.push_back(f); } if (rn(3) == 0) wc(2, 1); work(rn(3000)); }
 	drain("VMS"); memcheck("VMS");
 	// new filter: receive stopped, setup frame, receive again
 	wc(6, csr6 | ST); for (i = 0; i < 20000 && (rc(5) & 0x00C00000); i++); CK(i < 20000, "receive does not stop"); setup(true); wc(6, csr6 | ST | SR);
-	for (i = 0; i < 20; i++) { Fr f = mk(20 + rn(1495)); if (passes(f)) rx_exp.push_back(fcs(f)); wire_in.push_back(f); } drain("VMS, new filter"); memcheck("VMS, new filter"); virt = false;
+	for (i = 0; i < 20; i++) { Fr f = mk(20 + rn(1495)); if (passes(f)) rx_exp.push_back(wfcs(f)); wire_in.push_back(f); } drain("VMS, new filter"); memcheck("VMS, new filter"); virt = false;
 }
 // network off: frames leave and are gone
 static void nonet() {
@@ -483,7 +485,7 @@ static void round_(int r) {
 		if (rn(12) == 0) { drain("before a setup frame"); setup(rn(3) == 0, rn(5) == 0); }
 		if (mode < 2 && rn(3)) {
 			Fr f = mk(rn(12) == 0 ? (rn(2) ? 1 : 1 + rn(19)) : rn(20) == 0 ? 1515 + rn(22) : flen());
-			if (f.size() > 1 && f.size() >= 20 && passes(f)) rx_exp.push_back(fcs(f));
+			Fr p = wfcs(f); if (f.size() > 2 && passes(p)) rx_exp.push_back(p);	// the SGEC filters it padded
 			if (f.size() != 2) wire_in.push_back(f);
 			if (ch) { for (int k = 0; k < 400000 && !rx_exp.empty(); k++) work(1); }
 		} else {
