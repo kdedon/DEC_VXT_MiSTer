@@ -57,9 +57,6 @@ the MiSTer to the VXT.
   set at core load: with **Network** on, the CPU waits up to 3 s for Main
   to report it. Without it (**Network** = Off at load, or no answer) it is
   08-00-2B-00-00-00 until **Network** is on and Reset is used.
-- Setting a static IP address in Terminal Manager **Customize >
-  Communications > TCP/IP** does not work yet: its buttons don't respond.
-  Use BOOTP (see [Booting](#booting)).
 
 ## Requirements
 
