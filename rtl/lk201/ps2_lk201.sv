@@ -35,13 +35,13 @@ module ps2_lk201 (
 	wire  fn_key = ps2_key[8] && ((fn_sel == 2'd1 && ps2_key[7:0] == 8'h14) ||
 	                              (fn_sel == 2'd2 && ps2_key[7:0] == 8'h27));
 	wire  pause = ps2_key[8] && ps2_key[7:0] == 8'h77;
-	// Justification: (reg-a) lk401 last clock, to see it change.
+	// lk401 last clock, to see it change.
 	logic lk401_q;
-	// Justification: (reg-a) Fn held.
+	// Fn held.
 	logic fn_q;
-	// Justification: (reg-a) Tap length, 2^21 clocks (24 ms at 86.7 MHz).
+	// Tap length, 2^21 clocks (24 ms at 86.7 MHz).
 	logic [20:0] tap_q;
-	// Justification: (reg-a) Cell the running tap releases.
+	// Cell the running tap releases.
 	logic [7:0]  tap_cell_q;
 
 	always_ff @(posedge clk) begin

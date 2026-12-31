@@ -39,7 +39,7 @@
 //
 // Cursor placement: a cursor (x) register value of CUR_XBIAS puts cursor
 // column 0 at active pixel 0; likewise CUR_YBIAS for rows. The defaults are
-// 360/37.
+// the SPX's, 360/37.
 //
 // CDC: palette, overlay and cursor RAMs are dual-clock M10K (write on clk,
 // read on clk_pix), each with a second copy on clk for CPU reads. The

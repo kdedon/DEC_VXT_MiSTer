@@ -1,9 +1,7 @@
 //============================================================================
 //  vax_uart.v - minimal 8N1 UART transmitter and receiver.
 //
-//  Used to bridge the r-vax console serial lines (tti_rx / tto_tx) to the
-//  on-screen terminal and the keyboard. CLKS is the bit period in clocks;
-//  r-vax constx/consrx use a period of `CLKPERBIT + 1 clocks.
+//  CLKS is the bit period in clocks.
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause

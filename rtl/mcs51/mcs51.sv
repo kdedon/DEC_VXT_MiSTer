@@ -118,7 +118,7 @@ module mcs51 #(
 	// PIN_S5P1: an instruction reads P1/P3 after S6P1 of its last MC; on the
 	// chip it samples them at S5P1, so an edge a pin read sees has also
 	// reached the T0/T1/INT samplers by then.
-	// Justification: (reg-a) pin samples at S5P1
+	// pin samples at S5P1
 	logic [7:0] p1_s5, p3_s5;
 	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) begin p1_s5 <= 8'hFF; p3_s5 <= 8'hFF; end

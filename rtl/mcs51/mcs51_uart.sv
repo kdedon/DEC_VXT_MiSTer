@@ -51,7 +51,7 @@ module mcs51_uart (
 	wire wr_sbuf = sfr_we && sfr_waddr == A_SBUF;
 
 	// ------------------------------------------------------- 16x clocks
-	// Justification: (reg-a) T1 overflow halver and mode-2 prescaler
+	// T1 overflow halver and mode-2 prescaler
 	logic t1_half;
 	logic [1:0] m2_pre;
 	always_ff @(posedge clk) if (ce) begin
@@ -68,7 +68,7 @@ module mcs51_uart (
 	wire tick_rx = (mode == 2'd2) ? m2_tick : (t2_rclk ? t2_ovf : t1_tick);
 
 	// ------------------------------------------------------------- transmit
-	// Justification: (reg-a) free-running /16, shift register, bit count
+	// free-running /16, shift register, bit count
 	logic [3:0] tx_div;
 	logic       tx_pend, tx_busy;
 	logic [9:0] tx_sh;          // bits still to send, LSB first

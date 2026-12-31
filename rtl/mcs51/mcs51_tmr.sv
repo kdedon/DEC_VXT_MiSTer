@@ -77,7 +77,7 @@ module mcs51_tmr #(
 	wire wr_th2   = HAS_T2 && sfr_we && sfr_waddr == A_TH2;
 
 	// ---------------------------------------------------------------- pins
-	// Justification: (reg-a) previous pin samples for 1-to-0 detection
+	// previous pin samples for 1-to-0 detection
 	logic s_int0, s_int1, s_t0, s_t1, s_t2, s_t2ex;
 	logic t0_edge, t1_edge, t2_edge;   // pending count, consumed at ev_inc
 	always_ff @(posedge clk) if (ce) begin
@@ -221,7 +221,7 @@ module mcs51_tmr #(
 	// ------------------------------------------------------------- timer 2
 	// T2CON: TF2 EXF2 RCLK TCLK EXEN2 TR2 C/T2 CP/RL2
 	wire t2_baud = t2con[5] || t2con[4];
-	// Justification: (reg-a) fosc/2 prescaler for baud-generator mode
+	// fosc/2 prescaler for baud-generator mode
 	logic t2_half;
 	always_ff @(posedge clk) if (ce) begin
 		if (!rst_n) t2_half <= 1'b0;

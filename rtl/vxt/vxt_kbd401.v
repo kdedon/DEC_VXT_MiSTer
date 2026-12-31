@@ -57,7 +57,8 @@ module vxt_kbd401 #(
 		.matrix(matrix), .rxd(rxd), .txd(txd), .leds(leds), .beep(beep)
 	);
 
-	// beeper: a 2 kHz square wave, volume 15 - beep; beep[3] set is silent
+	// beeper: a 2 kHz square wave, volume 15 - beep; beep[3] set is silent. The loudest
+	// is an eighth of full scale: a square wave sounds far louder than music
 	localparam integer HALF = CLK_HZ / 4000;
 	reg [15:0] cnt;
 	reg        tone;
