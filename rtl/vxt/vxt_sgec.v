@@ -30,11 +30,17 @@
 //     are plain storage for the self-test's register check.
 // Descriptors are processed whole: a transmit descriptor is closed once
 // its data is in the FIFO; a frame is sent on the line after its last
-// descriptor is closed.  The receive FIFO holds frames while the receive
-// list is unavailable, and a suspended receive process re-polls the list
-// on its own when frames are waiting.  After each frame the next receive
-// descriptor is looked at, so that the process is suspended, and CSR3 can
-// be written, as soon as the list is used up.
+// descriptor is closed.  After each frame the next receive descriptor is
+// looked at, so that the process is suspended, and CSR3 can be written, as
+// soon as the list is used up.  A frame that comes while it is suspended
+// has the descriptor read once more: owned, the process runs again; if not,
+// the frame is dropped and counted (CSR10<MFC>).
+//
+// Watchdogs (CSR9): the line runs at 10 Mbit/s, so a limit of n times 16
+// bits is one of 2n bytes, preamble included.  A frame still coming in then
+// ends there with RDES0<LE> and CSR5<RW>.  One still going out is given up:
+// TDES0<TO>, CSR5<TW>, transmit process stopped.  As a frame can only be
+// handed to the line whole, nothing of it is sent or looped back.
 //
 // The TI of a frame with IC comes with the look at the next descriptor, as
 // one interrupt with the TI of a list that ends there.  A memory error
@@ -113,6 +119,7 @@ localparam [11:0] FRAME_CAP = 12'd2048;	// bytes stored per frame
 localparam [13:0] RUNT_LEN  = 14'd24;	// shorter frames are dropped
 localparam [31:0] CSR6_MBO  = 32'h01e7f000;
 localparam [30:0] CSR6_INIT = 31'h02000000;	// burst limit 1
+localparam [31:0] CSR9_INIT = 32'h04e204e2;	// 2 ms each
 
 //--------------------------------------------------------------------
 // state shared between blocks
@@ -136,6 +143,11 @@ function [31:0] crc8(input [31:0] c, input [7:0] d);
 	end
 endfunction
 localparam [31:0] CRC_RESIDUE = 32'hDEBB20E3;
+
+// watchdog limit in effect: 0 is none, 1 to 44 act as 45
+function [15:0] wd_lim(input [15:0] t);
+	wd_lim = (t != 16'd0 && t < 16'd45) ? 16'd45 : t;
+endfunction
 
 // CSR access decode
 wire        csr_wr = sel & wr;
@@ -252,8 +264,8 @@ wire [11:0] rf_rptr_d;
 reg  [7:0]  rf_q;
 wire        rf_we;
 
-// queue entry: {ce, dt[1:0], ft, true length[13:0], stored length[11:0]}
-reg  [29:0] rxl_mem [0:15];
+// queue entry: {cut off, ce, dt[1:0], ft, true length[13:0], stored length[11:0]}
+reg  [30:0] rxl_mem [0:15];
 reg  [4:0]  rxl_wptr, rxl_rptr;
 wire [4:0]  rxl_used = rxl_wptr - rxl_rptr;
 reg         rxl_new;		// entry written in the last clock
@@ -300,6 +312,9 @@ reg         ri_match;
 reg         cmp_run, cmp_v;
 reg  [15:0] mfc;		// missed frame count
 reg  [31:0] ri_crc;
+reg         miss_q;		// a frame dropped by the sequencer, to be counted
+reg         rx_drop;		// it dropped one in the last clock
+reg  [31:0] csr9_q;
 wire        mfc_clr = csr_rd & (addr == 4'd10);
 
 wire [13:0] ri_n = ri_act ? ri_cnt : 14'd0;	// index of this byte
@@ -311,6 +326,9 @@ wire        ri_store = in_v & ~ri_drop_n & ~(ri_act & ri_ovf) & (ri_n < {2'b00, 
 wire        ri_ovf_now = ri_store & ri_full;
 assign      rf_we = ri_store & ~ri_full;
 wire [13:0] ri_len = ri_n + 14'd1;
+// watchdog: 8 bytes of preamble and this byte use up the limit, more follow
+wire        ri_wd = in_v & ~in_l & ~ri_len[0] & (({3'd0, ri_len[13:1]} + 16'd4) == wd_lim(csr9_q[31:16]));
+wire        ri_end = in_v & (in_l | ri_wd);
 wire        ri_mcast = (ri_n == 14'd0) ? in_d[0] : ri_dst[0];
 reg  [8:0]  ri_hash;		// hash table bit of the destination
 wire        ri_pass = (csr6_q[2:1] == 2'b01) |
@@ -320,6 +338,7 @@ wire        ri_lost = (ri_act & ri_ovf) | ri_ovf_now | (rxl_used[4]);
 wire        ri_accept = ~ri_drop_n & ~ri_lost & (ri_len >= RUNT_LEN) & ri_pass;
 wire [11:0] ri_stored = (ri_len > {2'b00, FRAME_CAP}) ? FRAME_CAP : ri_len[11:0];
 wire [31:0] ri_crc_n = crc8(ri_act ? ri_crc : 32'hFFFFFFFF, in_d);
+wire        ri_miss = ri_end & ~ri_drop_n & ri_lost & ri_pass & (ri_len >= RUNT_LEN);
 
 always @(posedge clk) begin
 	if (rf_we)
@@ -368,6 +387,7 @@ always @(posedge clk) begin
 		rxl_wptr <= 5'd0;
 		rxl_new <= 1'b0;
 		mfc <= 16'd0;
+		miss_q <= 1'b0;
 	end else if (srst) begin
 		rf_wptr <= 12'd0;
 		rf_fstart <= 12'd0;
@@ -376,9 +396,13 @@ always @(posedge clk) begin
 		if (in_v && in_l)
 			ri_act <= 1'b0;
 		mfc <= 16'd0;
+		miss_q <= 1'b0;
 	end else begin
-		rxl_new <= in_v && in_l && ri_accept;
-		if (mfc_clr)
+		rxl_new <= ri_end && ri_accept;
+		miss_q <= rx_drop || (miss_q && ri_miss);
+		if ((ri_miss || miss_q) && (mfc_clr || mfc != 16'hffff))
+			mfc <= mfc_clr ? 16'd1 : mfc + 16'd1;
+		else if (mfc_clr)
 			mfc <= 16'd0;
 		if (in_v) begin
 			if (!ri_act) begin
@@ -397,21 +421,19 @@ always @(posedge clk) begin
 				ri_tl[7:0] <= in_d;
 			if (rf_we)
 				rf_wptr <= rf_wptr + 12'd1;
-			if (in_l) begin
-				ri_act <= 1'b0;
+			ri_act <= ~in_l;
+			if (ri_wd)
+				ri_drop <= 1'b1;	// the rest of it
+			if (ri_end) begin
 				if (ri_accept) begin
-					rxl_mem[rxl_wptr[3:0]] <= {ri_crc_n != CRC_RESIDUE,
+					rxl_mem[rxl_wptr[3:0]] <= {ri_wd, ri_crc_n != CRC_RESIDUE,
 						om_q & {2{lb_any}},
 						(ri_tl > 16'd1500), ri_len, ri_stored};
 					rxl_wptr <= rxl_wptr + 5'd1;
 					rf_fstart <= rf_wptr + {11'd0, rf_we};
 				end else
 					rf_wptr <= rf_fstart;
-				if (!ri_drop_n && ri_lost && ri_pass && ri_len >= RUNT_LEN &&
-				    (mfc_clr || mfc != 16'hffff))
-					mfc <= mfc_clr ? 16'd1 : mfc + 16'd1;
-			end else
-				ri_act <= 1'b1;
+			end
 		end
 	end
 end
@@ -424,14 +446,14 @@ reg  [5:0]  id_cnt;
 reg  [1:0]  csr0_ip;
 reg         csr0_sa;
 reg  [15:2] csr0_iv;
-reg  [31:0] csr3_q, csr4_q, csr7_q, csr9_q, csr11_q, csr12_q;
+reg  [31:0] csr3_q, csr4_q, csr7_q, csr11_q, csr12_q;
 reg  [7:0]  csr13_q;
 reg         csr3_set, csr4_set;
-reg         ti, ri, ru, me;
+reg         ti, ri, ru, me, rw, tw;
 reg         ti_ic;			// TI due with the next descriptor
 reg         tx_poll, rx_poll, ru_arm, rx_check;
 reg         rx_redo;		// CSR3 written while the descriptor is read
-reg  [11:0] repoll_cnt;
+reg         tx_halt;		// watchdog: stopped until CSR6 is written
 reg  [31:2] tx_ptr, rx_ptr;
 
 // transmit descriptor in progress
@@ -440,7 +462,8 @@ reg  [14:0] t_bs;
 reg  [31:0] t_addr;		// buffer byte address
 reg  [14:0] t_rem;
 reg  [31:0] t_word;
-reg         tx_in_frame, tx_setup, tx_se, tx_le, tx_tn, tx_ac;
+reg         tx_in_frame, tx_setup, tx_se, tx_le, tx_tn, tx_to, tx_ac;
+reg  [16:0] tx_wd;		// bytes left to the watchdog; no limit: 131064
 reg  [11:0] tx_flen;
 reg  [6:0]  so_cnt;
 reg  [55:0] so_acc;
@@ -450,12 +473,10 @@ reg         r_ca, r_va, r_vt;
 reg  [14:0] r_bs;
 reg  [31:0] r_addr;
 reg  [14:0] r_rem;		// room left in buffer
-reg         rx_in_frame, r_first, r_lastseg, r_abort, r_tn, r_bo;
-reg         r_le;		// no next buffer: the frame ends here
-reg  [31:2] n_ptr;		// next descriptor
+reg         rx_in_frame, r_first, r_lastseg, r_le, r_tn, r_bo;
 reg  [13:0] f_true;
 reg  [11:0] f_rem;		// bytes left in the FIFO for this frame
-reg         f_ce, f_ft;
+reg         f_wd, f_ce, f_ft;
 reg  [1:0]  f_dt;
 reg  [31:0] w_acc;
 reg  [3:0]  w_be;
@@ -488,7 +509,7 @@ assign rf_rptr_d = rf_rptr + {11'd0, rx_pop} + (rx_skip ? f_rem : 12'd0);
 
 wire        tl_err = (f_true > 14'd1518);
 wire        ce_err = r_lastseg & f_ce;
-wire        le_err = r_lastseg & (r_abort | r_le);
+wire        le_err = r_lastseg & (r_le | f_wd);
 wire [15:0] rdes0 = {tl_err | le_err | ce_err | r_tn, le_err,
 		     f_dt, 1'b0, r_bo, r_first, r_lastseg, tl_err,
 		     1'b0, f_ft, 1'b0, r_tn, 1'b0, ce_err, 1'b0};
@@ -497,11 +518,15 @@ wire [15:0] rdes0 = {tl_err | le_err | ce_err | r_tn, le_err,
 wire        tx_fc = lb_int & csr6_q[6];		// forced collision
 wire [1:0]  tx_nclo = {2{lb_int}};
 wire        tx_fin = !tx_setup && !tx_le && !tx_tn && td1[9];
+// the FCS still to come does not fit into the time left
+wire        tx_wd_end = !tx_fc && (tx_wd[16:2] == 15'd0);
+
+wire        csr3_we = csr_wr && id_done && !rst_pend && addr == 4'd3 && rs != PS_RUN;
+wire [15:0] tt_lim = wd_lim(csr9_q[15:0]);
 
 // no frame under way on any path: the operating mode can change
 wire        line_idle = !ri_act && !lr_act && !lr_fcs && !rx_valid && !dr_act && txl_used == 5'd0;
 wire        om_ok = (om_q == csr6_q[9:8]);
-wire        csr3_we = csr_wr && id_done && !rst_pend && addr == 4'd3 && rs != PS_RUN;
 
 always @(posedge clk) begin
 	if (reset) begin
@@ -527,6 +552,8 @@ always @(posedge clk) begin
 		ri <= 1'b0;
 		ru <= 1'b0;
 		me <= 1'b0;
+		rw <= 1'b0;
+		tw <= 1'b0;
 		ti_ic <= 1'b0;
 		txl_new <= 1'b0;
 		tx_poll <= 1'b0;
@@ -534,7 +561,15 @@ always @(posedge clk) begin
 		ru_arm <= 1'b0;
 		rx_check <= 1'b0;
 		rx_redo <= 1'b0;
-		repoll_cnt <= 12'd0;
+		rx_drop <= 1'b0;
+		tx_halt <= 1'b0;
+		csr0_ip <= 2'd0;
+		csr0_sa <= 1'b0;
+		csr0_iv <= 14'd0;
+		csr9_q <= CSR9_INIT;
+		csr11_q <= 32'd0;
+		csr12_q <= 32'd0;
+		csr13_q <= 8'd0;
 		flt_valid <= 1'b0;
 		flt_hash <= 1'b0;
 		flt_inv <= 1'b0;
@@ -549,16 +584,9 @@ always @(posedge clk) begin
 		rxl_rptr <= 5'd0;
 		w_be <= 4'h0;
 		if (reset) begin
-			csr0_ip <= 2'd0;
-			csr0_sa <= 1'b0;
-			csr0_iv <= 14'd0;
 			csr3_q <= 32'd0;
 			csr4_q <= 32'd0;
 			csr7_q <= 32'd0;
-			csr9_q <= 32'd0;
-			csr11_q <= 32'd0;
-			csr12_q <= 32'd0;
-			csr13_q <= 8'd0;
 			tx_ptr <= 30'd0;
 			rx_ptr <= 30'd0;
 			tf_wptr <= 12'd0;
@@ -569,6 +597,7 @@ always @(posedge clk) begin
 	end else begin
 		rf_rptr <= rf_rptr_d;
 		txl_new <= 1'b0;
+		rx_drop <= 1'b0;
 		if (!id_done && !rst_pend) begin
 			id_cnt <= id_cnt + 6'd1;
 			if (id_cnt == 6'd63)
@@ -607,6 +636,8 @@ always @(posedge clk) begin
 					if (wdata[2]) ri <= 1'b0;
 					if (wdata[3]) ru <= 1'b0;
 					if (wdata[4]) me <= 1'b0;
+					if (wdata[5]) rw <= 1'b0;
+					if (wdata[6]) tw <= 1'b0;
 				end
 			end
 			4'd6: begin
@@ -614,11 +645,18 @@ always @(posedge clk) begin
 					rst_pend <= 1'b1;
 					id_done <= 1'b0;
 				end
-				else
+				else begin
+					tx_halt <= 1'b0;
 					csr6_q <= (csr6_q & ~bemask[30:0]) | (wdata[30:0] & bemask[30:0]);
+				end
 			end
 			4'd7: csr7_q <= (csr7_q & ~bemask) | (wdata & bemask);
-			4'd9: csr9_q <= (csr9_q & ~bemask) | (wdata & bemask);
+			4'd9: begin
+				if (rs == PS_STOP)
+					csr9_q[31:16] <= (csr9_q[31:16] & ~bemask[31:16]) | (wdata[31:16] & bemask[31:16]);
+				if (ts == PS_STOP)
+					csr9_q[15:0] <= (csr9_q[15:0] & ~bemask[15:0]) | (wdata[15:0] & bemask[15:0]);
+			end
 			4'd11: csr11_q <= (csr11_q & ~bemask) | (wdata & bemask);	// diagnostic,
 			4'd12: csr12_q <= (csr12_q & ~bemask) | (wdata & bemask);	// storage only
 			4'd13: if (be[0]) csr13_q <= wdata[7:0];
@@ -639,7 +677,7 @@ always @(posedge clk) begin
 					tx_in_frame <= 1'b0;
 					tf_wptr <= tf_fstart;
 				end
-			end else if (ts == PS_STOP && csr4_set && om_ok)
+			end else if (ts == PS_STOP && csr4_set && om_ok && !tx_halt)
 				ts <= PS_RUN;
 			else if (ts == PS_SUSP && tx_poll) begin
 				ts <= PS_RUN;
@@ -651,8 +689,6 @@ always @(posedge clk) begin
 			end
 
 			// receive process state changes
-			if (rs == PS_SUSP && rxl_used != 5'd0)
-				repoll_cnt <= repoll_cnt + 12'd1;
 			if (!sr) begin
 				if (rs != PS_STOP && !rx_in_frame)
 					rs <= PS_STOP;
@@ -662,11 +698,11 @@ always @(posedge clk) begin
 				ru_arm <= 1'b1;
 			end
 
-			// work selection; a suspended process stays so while it looks
+			// work selection
 			if (!rst_pend) begin
-				if ((rs == PS_RUN && (sr || rx_in_frame) &&
-				     (rx_check || rx_in_frame || rxl_rdy)) ||
-				    (rs == PS_SUSP && sr && (rx_poll || repoll_cnt == 12'hfff)))
+				if (rx_in_frame ||
+				    (sr && ((rs == PS_RUN && rx_check) || (rs == PS_SUSP && rx_poll) ||
+					    (rs != PS_STOP && rxl_rdy))))
 					state <= S_RD0;
 				else if (ts == PS_RUN && (st || tx_in_frame) &&
 					 (tx_in_frame || tx_space))
@@ -727,6 +763,7 @@ always @(posedge clk) begin
 		S_TDEC: begin
 			tx_le <= 1'b0;
 			tx_tn <= 1'b0;
+			tx_to <= 1'b0;
 			tx_se <= 1'b0;
 			tx_setup <= 1'b0;
 			if (td1[15]) begin			// chain
@@ -747,6 +784,7 @@ always @(posedge clk) begin
 				tx_in_frame <= 1'b1;
 				tx_ac <= td1[11];
 				tx_flen <= 12'd0;
+				tx_wd <= {tt_lim, 1'b0} - 17'd8;	// preamble
 				t_rem <= t_bs;
 				state <= (t_va && t_bs != 15'd0) ? S_PTE : S_TDATA;
 			end else if (!tx_in_frame) begin	// segment out of order
@@ -759,9 +797,10 @@ always @(posedge clk) begin
 			end
 		end
 		S_TDATA: begin
-			if (t_rem == 15'd0)
+			if (t_rem == 15'd0) begin
+				tx_to <= tx_wd_end && tx_fin && !tx_ac;
 				state <= S_TWB;
-			else if (!dma_req) begin
+			end else if (!dma_req) begin
 				dma_req <= 1'b1;
 				dma_wr <= 1'b0;
 				dma_addr <= t_addr[31:2];
@@ -781,9 +820,13 @@ always @(posedge clk) begin
 				tf_wptr <= tf_wptr + 12'd1;
 				tx_flen <= tx_flen + 12'd1;
 			end
+			tx_wd <= tx_wd - 17'd1;
 			t_addr <= t_addr + 32'd1;
 			t_rem <= t_rem - 15'd1;
-			if (t_va && t_addr[8:0] == 9'h1ff && t_rem != 15'd1)
+			if (tx_wd_end && tx_wd[1:0] == 2'd0 && !tx_setup) begin
+				tx_to <= 1'b1;
+				state <= S_TWB;
+			end else if (t_va && t_addr[8:0] == 9'h1ff && t_rem != 15'd1)
 				state <= S_PTE;
 			else if (t_addr[1:0] == 2'd3 || t_rem == 15'd1)
 				state <= S_TDATA;
@@ -795,8 +838,8 @@ always @(posedge clk) begin
 				dma_addr <= tx_ptr;
 				dma_be <= 4'hf;
 				dma_wdata <= {16'h0000,
-					      tx_se | tx_le | tx_tn | (tx_fin & (tx_fc | tx_nclo[0])),
-					      1'b0, tx_se, tx_le,
+					      tx_se | tx_le | tx_tn | tx_to | (tx_fin & (tx_fc | tx_nclo[0])),
+					      tx_to, tx_se, tx_le,
 					      tx_nclo & {2{tx_fin}}, 1'b0, tx_fin & tx_fc,
 					      5'd0, tx_tn, 2'b00};
 			end else if (dma_ack) begin
@@ -814,6 +857,12 @@ always @(posedge clk) begin
 				end else if (tx_le || tx_tn) begin
 					ti <= 1'b1;
 					ts <= PS_SUSP;
+				end else if (tx_to) begin
+					tw <= 1'b1;
+					ts <= PS_STOP;
+					tx_halt <= 1'b1;
+					tx_in_frame <= 1'b0;
+					tf_wptr <= tf_fstart;
 				end else if (td1[9]) begin	// last segment
 					tx_in_frame <= 1'b0;
 					if (tx_flen != 12'd0 && !tx_fc) begin
@@ -835,32 +884,34 @@ always @(posedge clk) begin
 				dma_wr <= 1'b0;
 				dma_addr <= rx_ptr;
 				dma_be <= 4'hf;
+				rx_poll <= 1'b0;
 				if (rx_poll)
 					ru_arm <= 1'b1;
-				rx_poll <= 1'b0;
 				rx_redo <= csr3_we;
 			end else if (!dma_ack) begin
 				if (csr3_we)
 					rx_redo <= 1'b1;
 			end else begin
 				dma_req <= 1'b0;
-				if (rx_redo || csr3_we)		// read from the old list
-					state <= S_RD0;
-				else if (!dma_rdata[31]) begin
+				if (rx_redo || csr3_we) begin	// that of the old list
+					rx_poll <= 1'b1;
+					state <= S_IDLE;
+				end else if (!dma_rdata[31] && !rx_in_frame) begin
 					rs <= PS_SUSP;
-					repoll_cnt <= 12'd0;
 					if (ru_arm) begin
 						ru <= 1'b1;
 						ru_arm <= 1'b0;
 					end
-					if (rx_in_frame) begin	// rest of frame lost
-						r_abort <= 1'b1;
-						rx_in_frame <= 1'b0;
+					if (rxl_rdy) begin	// no buffer for this frame
+						{f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
+						rxl_rptr <= rxl_rptr + 5'd1;
+						rx_drop <= 1'b1;
 						state <= S_RSKIP;
 					end else
 						state <= S_IDLE;
 				end else begin
 					rs <= PS_RUN;
+					rx_check <= 1'b1;
 					ru_arm <= 1'b1;
 					state <= S_RD1;
 				end
@@ -898,11 +949,10 @@ always @(posedge clk) begin
 						if (!rx_in_frame) begin
 							rx_in_frame <= 1'b1;
 							r_first <= 1'b1;
-							r_abort <= 1'b0;
 							r_le <= 1'b0;
 							r_tn <= 1'b0;
 							r_bo <= 1'b0;
-							{f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
+							{f_wd, f_ce, f_dt, f_ft, f_true, f_rem} <= rxl_mem[rxl_rptr[3:0]];
 							rxl_rptr <= rxl_rptr + 5'd1;
 						end
 						w_be <= 4'h0;
@@ -949,7 +999,7 @@ always @(posedge clk) begin
 				r_bo <= 1'b1;
 				state <= S_RSKIP;
 			end else begin
-				n_ptr <= rx_ptr + 30'd4;
+				p_ptr <= rx_ptr + 30'd4;
 				state <= S_RN0;
 			end
 		end
@@ -958,7 +1008,7 @@ always @(posedge clk) begin
 			if (!dma_req) begin
 				dma_req <= 1'b1;
 				dma_wr <= 1'b0;
-				dma_addr <= n_ptr + ((state == S_RN0) ? 30'd0 :
+				dma_addr <= p_ptr + ((state == S_RN0) ? 30'd0 :
 						     (state == S_RN1) ? 30'd1 : 30'd3);
 				dma_be <= 4'hf;
 			end else if (dma_ack) begin
@@ -970,14 +1020,14 @@ always @(posedge clk) begin
 				end else if (state == S_RN1)
 					state <= dma_rdata[31] ? S_RN3 : S_RWB;
 				else begin			// chain
-					n_ptr <= dma_rdata[31:2];
+					p_ptr <= dma_rdata[31:2];
 					state <= S_RN0;
 				end
 			end
 		end
 		S_RSKIP: begin
 			f_rem <= 12'd0;
-			state <= r_abort ? S_IDLE : S_RWB;
+			state <= rx_in_frame ? S_RWB : S_IDLE;
 		end
 		S_RWB: begin
 			if (!dma_req) begin
@@ -994,7 +1044,8 @@ always @(posedge clk) begin
 				if (r_lastseg) begin
 					rx_in_frame <= 1'b0;
 					ri <= 1'b1;
-					rx_check <= 1'b1;
+					if (f_wd)
+						rw <= 1'b1;
 					state <= S_IDLE;
 				end else
 					state <= S_RD0;
@@ -1053,7 +1104,7 @@ end
 //--------------------------------------------------------------------
 // CSR read, interrupt
 //--------------------------------------------------------------------
-wire irq_sum = ti | ri | ru | me;
+wire irq_sum = ti | ri | ru | me | rw | tw;
 assign irq = csr6_q[30] & irq_sum;
 assign ivec = {csr0_iv, 2'b00};
 assign ipl = csr0_ip;
@@ -1061,10 +1112,11 @@ assign ipl = csr0_ip;
 always @(*) begin
 	case (addr)
 	4'd0:  rdata = {csr0_ip, csr0_sa, 13'h1fff, csr0_iv, 2'b11};
+	4'd1, 4'd2: rdata = 32'hffffffff;
 	4'd3:  rdata = csr3_q;
 	4'd4:  rdata = csr4_q;
 	4'd5:  rdata = {id_done, 1'b0, 4'b0000, ts, rs, 3'b111, om_q, 1'b1,
-			8'hff, 1'b0, 1'b0, 1'b0, me, ru, ri, ti, irq_sum};
+			8'hff, 1'b0, tw, rw, me, ru, ri, ti, irq_sum};
 	4'd6:  rdata = {1'b0, csr6_q} | CSR6_MBO;
 	4'd7:  rdata = csr7_q;
 	4'd9:  rdata = csr9_q;
@@ -1072,6 +1124,7 @@ always @(*) begin
 	4'd11: rdata = csr11_q;
 	4'd12: rdata = csr12_q;
 	4'd13: rdata = {24'd0, csr13_q};
+	4'd15: rdata = 32'h0000ffff;
 	default: rdata = 32'd0;
 	endcase
 end

@@ -604,7 +604,7 @@ int main(int argc, char **argv) {
 		rx_queue.clear(); rx_pos = 0;
 	}
 
-	// missed frame count: no buffer, receive FIFO's frame list full
+	// missed frame count: each frame for this station without a buffer
 	{
 		static const uint8_t other[6] = { 0x08, 0x00, 0x2b, 0x99, 0x99, 0x99 };
 		honor_room = false; force_line = true;
@@ -620,7 +620,7 @@ int main(int argc, char **argv) {
 		while (!rx_queue.empty()) tick();
 		delay(20);
 		uint32_t m = rcsr(CSR10) & 0xffff;
-		CHECK(m == 3, "missed frames %u, want 3 (frames for others left out)", m);
+		CHECK(m == 19, "missed frames %u, want 19 (frames for others left out)", m);
 		// a frame lost in the clock of the read
 		rx_queue.push_back(mkframe(enaddr, 60, 440));
 		while (rx_pos < 59) tick();
@@ -804,6 +804,7 @@ int main(int argc, char **argv) {
 		run(3000);
 		rx_got.clear(); rx_got_rdes0.clear();
 		wcsr(CSR5, rcsr(CSR5));
+		rcsr(CSR10);
 		for (int i = 0; i < RXDESCS + 1; i++) rx_queue.push_back(mkframe(enaddr, 60, 720 + i));
 		delay(10000);
 		uint32_t c5 = rcsr(CSR5);
@@ -811,7 +812,8 @@ int main(int argc, char **argv) {
 		wcsr(CSR5, c5);
 		rxintr();			// buffers given back, no poll
 		CHECK(rx_got.size() == RXDESCS, "RU: %zu frames, want %d", rx_got.size(), RXDESCS);
-		for (int i = 0; i < RXDESCS - 1; i++) rx_queue.push_back(mkframe(enaddr, 60, 730 + i));
+		CHECK((rcsr(CSR10) & 0xffff) == 1, "RU: the frame without a buffer not counted");
+		for (int i = 0; i < RXDESCS; i++) rx_queue.push_back(mkframe(enaddr, 60, 730 + i));
 		delay(20000);
 		c5 = rcsr(CSR5);
 		CHECK((c5 & NICSR5_RS) == 0x00800000, "RU: not suspended again, csr5 %08x", c5);

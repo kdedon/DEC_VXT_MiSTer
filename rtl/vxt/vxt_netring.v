@@ -26,8 +26,9 @@
 // frames while not declared, are dropped.  RX: once rx_room shows the
 // receiver can take a whole frame, the length, then the frame
 // is burst-read into the buffer, rx_rd is advanced, and the bytes go to
-// the SGEC one per clock, then a 16-clock gap.  Frames with a length
-// outside 1-1536 are skipped.
+// the SGEC at the line's 10 Mbit/s, then a gap for FCS, preamble and the
+// 9.6 us between frames: what a burst leaves of the receive list is then
+// that of a real line.  Frames with a length outside 1-1536 are skipped.
 //
 // One clock: DDRAM_CLK must be clk.  Synchronous active-high reset; the
 // DDR sequencer takes it at its next idle state, so no burst is cut.
@@ -37,7 +38,8 @@
 module vxt_netring #(
 	parameter [28:0] BASE        = 29'h0608_0000,
 	parameter [2:0]  LOG2_SLOTS  = 3'd3,		// 0-3: 1-8 slots per direction
-	parameter        POLL_CYCLES = 1000		// 20 us at 50 MHz
+	parameter        POLL_CYCLES = 1000,		// 20 us at 50 MHz
+	parameter [5:0]  BYTE_CYCLES = 6'd40		// 0.8 us at 50 MHz
 ) (
 	input  wire        clk,
 	input  wire        reset,
@@ -54,8 +56,8 @@ module vxt_netring #(
 	input  wire        tx_valid,
 	input  wire [7:0]  tx_data,
 	input  wire        tx_last,
+	input  wire        tx_abort,	// the SGEC was reset: drop a frame begun
 	output wire        tx_ready,
-	input  wire        tx_abort,	// the SGEC is in reset: drop a frame begun
 	output reg         rx_valid,
 	output reg  [7:0]  rx_data,
 	output reg         rx_last,
@@ -88,16 +90,16 @@ localparam [3:0]
 	S_PRD   = 4'd8,  S_PWT   = 4'd9,  S_RLR  = 4'd10, S_RLW  = 4'd11,
 	S_RDR   = 4'd12, S_RDW   = 4'd13, S_RRD  = 4'd14;
 
-// Justification: (reg-a) sequencer state and the beat count in a burst.
+// sequencer state and the beat count in a burst.
 reg  [3:0]  state;
 reg  [7:0]  k;
-// Justification: (reg-a) ring counters; Main's last polled counters.
+// ring counters; Main's last polled counters.
 reg  [31:0] tx_wr, rx_rd, m_tx_rd, m_rx_wr;
-// Justification: (reg-a) epoch survives reset so each start differs.
+// epoch survives reset so each start differs.
 reg  [7:0]  epoch = 8'd0;
-// Justification: (reg-a) declaration state and its timers.
+// declaration state and its timers.
 reg         live, hb_req, poll_req;
-// Justification: (reg-a) a reset waits for S_IDLE so no DDR burst is cut.
+// a reset waits for S_IDLE so no DDR burst is cut.
 reg         rst_pend = 1'b1;
 reg  [15:0] poll_cnt;
 reg  [63:0] cfg_wr;
@@ -111,7 +113,7 @@ assign ddr_be = 8'hFF;
 // TX capture
 //--------------------------------------------------------------------
 (* ramstyle = "M10K" *) reg [63:0] txb [0:255];
-// Justification: (reg-a) capture progress, the partial word, the frame held.
+// capture progress, the partial word, the frame held.
 reg  [11:0] cap_cnt;
 reg  [63:0] cap_w;
 reg         cap_full;
@@ -163,11 +165,13 @@ end
 // RX buffer and byte streamer
 //--------------------------------------------------------------------
 (* ramstyle = "M10K" *) reg [63:0] rxb [0:255];
-// Justification: (reg-a) streamer position, length, inter-frame gap; (reg-d)
-// one stage matching the buffer's read latency.
+// streamer position, length, inter-frame gap; one stage
+// matching the buffer's read latency.
 reg         rs_act;
 reg  [10:0] rs_j, rs_len;
 reg  [4:0]  rs_gap;
+reg  [5:0]  rs_div;
+wire        rs_tick = (rs_div == 6'd0);
 reg  [63:0] rxq;
 reg         s1_v, s1_last;
 reg  [2:0]  s1_sel;
@@ -187,25 +191,27 @@ always @(posedge clk) begin
 	if (reset) begin
 		rs_act <= 1'b0;
 		rs_gap <= 5'd0;
+		rs_div <= 6'd0;
 		s1_v <= 1'b0;
 		rx_valid <= 1'b0;
 		rx_last <= 1'b0;
 	end else begin
+		rs_div <= rs_tick ? BYTE_CYCLES - 6'd1 : rs_div - 6'd1;
 		if (rx_go) begin
 			rs_act <= 1'b1;
 			rs_j <= 11'd0;
 			rs_len <= rx_len;
-		end else if (rs_act) begin
+		end else if (rs_act && rs_tick) begin
 			rs_j <= rs_j + 11'd1;
 			if (rs_j == rs_len - 11'd1) begin
 				rs_act <= 1'b0;
-				rs_gap <= 5'd16;
+				rs_gap <= 5'd24;
 			end
-		end else if (rs_gap != 5'd0)
+		end else if (rs_gap != 5'd0 && rs_tick)
 			rs_gap <= rs_gap - 5'd1;
-		s1_v <= rs_act;
+		s1_v <= rs_act & rs_tick;
 		s1_sel <= rs_j[2:0];
-		s1_last <= rs_act & (rs_j == rs_len - 11'd1);
+		s1_last <= rs_act & rs_tick & (rs_j == rs_len - 11'd1);
 		rx_valid <= s1_v;
 		rx_last <= s1_v & s1_last;
 		rx_data <= rxq[{s1_sel, 3'b000} +: 8];
